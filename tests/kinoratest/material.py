@@ -20,6 +20,7 @@ IN_CONTAINERS = ("xvid.avi", "divx_packed.avi", "divx3.avi", "mpeg1.mpg", "mpeg2
 FILM = "film.mkv"           # 720p25, 40 s, two audio tracks, a SubRip track, three chapters
 PLAIN = "plain.mkv"         # the same picture, one audio track; plain.srt lies beside it
 SHORT = "short.mkv"         # six seconds, for the playlist
+MAIN10 = "main10.mkv"       # a second of 10-bit H.265 at 2048x1152: more than rpivid.codec takes
 WORLD = "world.srt"         # one cue from 1 to 39 s, in three alphabets
 STYLES = "styles.srt"       # cues of eight seconds from 1, 9, 17 and 25 s: slanted, plain, heavy, at the top
 WORLD_TEXT = "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 \u041f\u0440\u0438\u0432\u0435\u0442 \u03a9\u03bc\u03ad\u03b3\u03b1"

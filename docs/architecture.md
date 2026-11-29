@@ -485,8 +485,17 @@ nothing for seconds until the clock catches up.
 ### 6.5 Pause, end, errors
 
 Pause plays silence and freezes the clock; the last picture stays. At the end of the file the
-engine reports it and the playlist decides. A decoder or reader error ends the file with a
-message in the status line; the player itself stays up.
+engine reports it and the playlist decides.
+
+A file that does not open, and a video decoder that refuses the stream or fails while it
+plays, are kept by the engine as two codes: what failed, and the library's own word on it
+(the file system's error, the video decoder's). Asked, the engine turns the pair into one
+plain sentence, with the video's codec and size where the decoder refused them. The front
+shows it in a requester under the film's name, leaving the full screen first so that it is
+seen, and ARexx `OPEN` answers it. A film whose video stopped plays its sound on, the status
+line marked "(error)". The requester is served from the front's event loop, not waited in:
+ARexx, the engine and the other windows go on while it is up, and a newer failure replaces
+it. The player itself stays up.
 
 ## 7. Display
 
@@ -766,7 +775,8 @@ container names one.
 - **ARexx port `KINORA`:** PLAY, PAUSE, STOP, SEEK, OPEN, CLOSE, ADD, SUBTITLES, NEXT, PREVIOUS,
   FULLSCREEN, QUIT, STATUS, TRACKS, AUDIO, SUBTITLE, UNIT, VOLUME, ASPECT, DELAY, CHAPTERS,
   PLAYLIST (with the playlist window's words), RECENT, FONT, SUBTITLESIZE, SUBTITLEDISTANCE,
-  SCREENMODE, SETTINGS (with Save and Cancel), STATISTICS and SIZE, answering in RESULT. It is
+  SCREENMODE, SETTINGS (with Save and Cancel), STATISTICS and SIZE, answering in RESULT (OPEN:
+  0, or the engine's error and the sentence the requester shows, 6.5). It is
   also how the features are checked on the machine: the agent's tree of the user interface
   sees a ReAction window's root layout, not the gadgets in it.
 - **Statistics,** a panel written into each picture like a subtitle and summed up once a
@@ -853,7 +863,9 @@ kinora/
     at 150 % and raised from the foot), the statistics, forty moves in a paused film, the
     film going on after a job of higher priority held the machine, full screen and back, its
     screen mode chosen or gone, the shapes while paused, the playlist and its window's words,
-    the recent films, chapters, delays, settings and the settings window's Save and Cancel.
+    the recent films, chapters, delays, settings and the settings window's Save and Cancel,
+    and films that do not open said why (a missing file, one that is no film, a video the
+    decoder refuses), the requester up meanwhile without holding the port.
 - **The material** is made with the host's ffmpeg; the references come from host builds of the
   patched FFmpeg source the libraries are built from.
 

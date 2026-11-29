@@ -145,6 +145,7 @@ void film_follow(struct gui *gui)
 		film_play(gui, playlist_next(&gui->playlist));
 		return;
 	}
+	failure_follow(gui, &status);
 	BOOL playing = status.state == ENGINE_PLAYING;
 	if (playing != gui->film_playing)
 	{
@@ -183,39 +184,45 @@ static void place_now(struct gui *gui, struct display_place *place)
  * @gui:   the front
  * @index: the film; one past the playlist's end does nothing
  *
- * A film that opens goes first among the recent ones.
+ * A film that opens goes first among the recent ones; why one does not is
+ * told when the front next follows the engine (failure_follow()).
+ *
+ * Return: 0, ENGINE_ERR_FILE for no film at @index, or the engine's error.
  */
-void film_play(struct gui *gui, ULONG index)
+LONG film_play(struct gui *gui, ULONG index)
 {
 	if (index >= gui->playlist.count)
-		return;
+		return ENGINE_ERR_FILE;
 	struct display_place place;
 	place_now(gui, &place);
 	playlist_choose(&gui->playlist, index);
 	const char *name = gui->playlist.films[index];
-	if (engine_open(gui->engine, (CONST_STRPTR)name, &place) == 0)
+	gui->error_seen = 0; /* this film's failure is news, even when the last film failed the same way */
+	LONG error = engine_open(gui->engine, (CONST_STRPTR)name, &place);
+	if (error == 0)
 	{
 		engine_play(gui->engine, TRUE);
 		settings_recent_add(&gui->settings, name);
 	}
-	else
-		DisplayBeep(gui->player.window->WScreen);
 	menus_make(gui);
+	return error;
 }
 
 /**
  * film_open() - Play a film in place of the playlist's.
  * @gui:  the front
  * @name: its path; it may be one of the settings' recent films, which film_play() moves
+ *
+ * Return: 0, ENGINE_ERR_FILE for a path too long, else as film_add()'s.
  */
-void film_open(struct gui *gui, CONST_STRPTR name)
+LONG film_open(struct gui *gui, CONST_STRPTR name)
 {
 	char path[PATH_SIZE];
 	if (strlen((const char *)name) >= sizeof(path))
-		return;
+		return ENGINE_ERR_FILE;
 	strcpy(path, (const char *)name);
 	playlist_clear(&gui->playlist);
-	film_add(gui, (CONST_STRPTR)path, TRUE);
+	return film_add(gui, (CONST_STRPTR)path, TRUE);
 }
 
 /**
@@ -236,15 +243,17 @@ void film_close(struct gui *gui)
  * @gui:  the front
  * @name: its path
  * @play: and play it now
+ *
+ * Return: 0, ENGINE_ERR_NOMEM when the playlist takes it not, or as film_play()'s.
  */
-void film_add(struct gui *gui, CONST_STRPTR name, BOOL play)
+LONG film_add(struct gui *gui, CONST_STRPTR name, BOOL play)
 {
 	if (!playlist_add(&gui->playlist, name))
-		return;
+		return ENGINE_ERR_NOMEM;
 	if (play)
-		film_play(gui, gui->playlist.count - 1);
-	else
-		menus_make(gui);
+		return film_play(gui, gui->playlist.count - 1);
+	menus_make(gui);
+	return 0;
 }
 
 /**
@@ -723,7 +732,7 @@ static void events_loop(struct gui *gui)
 	while (!gui->quit)
 	{
 		ULONG windows = window_signals(gui->player.window_object) | window_signals(gui->settings_window.window_object) |
-		                window_signals(gui->playlist_window.window_object) | full_screen_signals(gui);
+		                window_signals(gui->playlist_window.window_object) | full_screen_signals(gui) | failure_signals(gui);
 		ULONG ports = (gui->rexx_port != NULL ? 1UL << gui->rexx_port->mp_SigBit : 0) |
 		              (gui->drop_port != NULL ? 1UL << gui->drop_port->mp_SigBit : 0);
 		ULONG got = Wait(windows | tick_signal | ports | 1UL << gui->engine_signal | SIGBREAKF_CTRL_C);
@@ -739,6 +748,7 @@ static void events_loop(struct gui *gui)
 		full_screen_input_take(gui);
 		settings_window_input_take(gui);
 		playlist_window_input_take(gui);
+		failure_input_take(gui);
 		rexx_take(gui);
 		drop_take(gui);
 		if (gui->quit)
@@ -970,6 +980,7 @@ static int gui_serve(struct gui *gui, const struct gui_setup *setup)
 
 	settings_window_close(gui, FALSE); /* what it changed and did not save goes back */
 	playlist_window_close(gui);        /* its place remembered */
+	failure_close(gui);
 	drop_close(gui);
 	rexx_close(gui);
 	engine_place(gui->engine, NULL); /* before the window and the screen go: the engine draws into them */

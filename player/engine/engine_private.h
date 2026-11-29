@@ -8,6 +8,7 @@
  *   engine_video.c   the video decoder: packets in, pictures out and shown by the clock
  *   engine_audio.c   the audio decoder: packets in, samples to the audio output
  *   engine_stats.c   the statistics: counted, summed up a second, written as text
+ *   engine_failure.c why a film did not open or its video stopped, written as a sentence
  *
  * Everything but the front's calls in engine.c and the reader's own part of
  * engine_reader.c runs in the engine's task.
@@ -55,6 +56,7 @@ enum engine_command
 	COMMAND_DELAYS,
 	COMMAND_ASPECT,
 	COMMAND_STATISTICS,
+	COMMAND_FAILURE,
 	COMMAND_END, /* the last: the commands before it index the engine's table */
 };
 
@@ -111,6 +113,11 @@ union engine_arguments
 		char *text; /* gets the statistics as text; NULL for none */
 		ULONG room; /* its bytes */
 	} statistics; /* COMMAND_STATISTICS */
+	struct
+	{
+		char *text; /* gets the sentence */
+		ULONG room; /* its bytes */
+	} failure; /* COMMAND_FAILURE */
 };
 
 /* One command and its answer */
@@ -200,7 +207,8 @@ struct engine
 
 	/* The playing */
 	enum engine_state state;  /* what the engine is doing */
-	LONG error;               /* what stopped the playing */
+	LONG error;               /* ENGINE_ERR_* of what stopped the playing or the last open, 0 for nothing */
+	LONG error_cause;         /* the library's word on it: IoErr() with ENGINE_ERR_FILE, VCERR_* with ENGINE_ERR_VIDEO; 0 for none */
 	struct clock clock;       /* the film's time */
 	ULONG volume;             /* the level, kept across files */
 	VCTime audio_delay;       /* the sound behind the picture by this much, kept across files */
@@ -321,5 +329,9 @@ void stats_count_seek(struct engine *engine, VCTime time);
 void stats_count_frame(struct engine *engine, const struct VCFrame *frame);
 void stats_write(struct engine *engine, char *to, ULONG room, BOOL inside);
 void stats_tick(struct engine *engine);
+const char *video_codec_name(ULONG codec);
+
+/* engine_failure.c */
+void failure_write(const struct engine *engine, char *text, ULONG room);
 
 #endif /* KINORA_ENGINE_PRIVATE_H */

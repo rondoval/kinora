@@ -8,6 +8,7 @@
  *   gui_rexx.c       the ARexx port
  *   gui_wb.c         icons dropped on the window
  *   gui_jump.c       the "jump to time" requester
+ *   gui_failure.c    the requester that says why a film did not open or its video stopped
  *   gui_playlist.c   the films to play, one after the other
  *   gui_list.c       the playlist window
  *   gui_settings.c   the settings window
@@ -184,6 +185,8 @@ struct gui
 	ULONG track_count;            /* how many */
 	struct engine_chapter chapters[ENGINE_CHAPTERS]; /* the open film's chapters, as the menu lists them */
 	ULONG chapter_count;          /* how many */
+	LONG error_seen;              /* the engine's error (engine_status.error) the front last looked at; a change is told */
+	struct Window *failure_requester; /* the requester telling it, while up */
 
 	/* How it is played */
 	struct settings settings;     /* what is remembered between runs */
@@ -205,8 +208,8 @@ void controls_input_take(struct gui *gui, struct controls *controls);
 void film_follow(struct gui *gui);
 void picture_box(struct gui *gui, struct display_place *place);
 void key_used(struct gui *gui, ULONG code);
-void film_play(struct gui *gui, ULONG index);
-void film_open(struct gui *gui, CONST_STRPTR name);
+LONG film_play(struct gui *gui, ULONG index);
+LONG film_open(struct gui *gui, CONST_STRPTR name);
 void film_close(struct gui *gui);
 void films_ask(struct gui *gui, BOOL add);
 void subtitle_ask(struct gui *gui);
@@ -215,7 +218,7 @@ BOOL font_file(CONST_STRPTR name, char *path);
 void look_set(struct gui *gui, ULONG size, ULONG distance);
 void unit_set(struct gui *gui, ULONG unit, BOOL shared);
 void play_toggle(struct gui *gui);
-void film_add(struct gui *gui, CONST_STRPTR name, BOOL play);
+LONG film_add(struct gui *gui, CONST_STRPTR name, BOOL play);
 void aspect_set(struct gui *gui, LONG width, LONG height);
 void delays_set(struct gui *gui, LONG audio, LONG subtitles);
 void film_stop(struct gui *gui);
@@ -251,6 +254,12 @@ void drop_remove(struct AppWindow *drop_window);
 
 /* gui_jump.c */
 void jump_ask(struct gui *gui);
+
+/* gui_failure.c */
+void failure_follow(struct gui *gui, const struct engine_status *status);
+ULONG failure_signals(const struct gui *gui);
+void failure_input_take(struct gui *gui);
+void failure_close(struct gui *gui);
 
 /* gui_playlist.c */
 BOOL playlist_add(struct playlist *playlist, CONST_STRPTR name);

@@ -7,7 +7,8 @@
  * reaches it (docs/architecture.md section 6).  The front sends it commands; each
  * call here is one message, answered when the engine has done it.  When
  * something the front should look at happens (the file ended, playing
- * failed) the engine signals the front, which asks with engine_status().
+ * failed) the engine signals the front, which asks with engine_status(),
+ * and engine_failure() for why a film did not open or its video stopped.
  *
  *   engine = engine_start(&setup);
  *   engine_open(engine, name, &place);
@@ -36,11 +37,14 @@ enum engine_state
 };
 
 /* Why something failed (engine_open(), engine_status.error): negative, 0 for nothing */
-#define ENGINE_ERR_NOMEM (-1)   /* out of memory */
-#define ENGINE_ERR_FILE (-2)    /* the file did not open or is no container demuxer.library reads */
+#define ENGINE_ERR_NOMEM (-1)    /* out of memory */
+#define ENGINE_ERR_FILE (-2)     /* the file did not open or could not be read; a subtitle or font file holds none */
 #define ENGINE_ERR_NOSTREAM (-3) /* nothing in the file that can be played here */
-#define ENGINE_ERR_VIDEO (-4)   /* the video decoder refused or failed */
-#define ENGINE_ERR_SEEK (-5)    /* the file cannot be moved in */
+#define ENGINE_ERR_VIDEO (-4)    /* the video decoder refused or failed */
+#define ENGINE_ERR_SEEK (-5)     /* the file cannot be moved in */
+#define ENGINE_ERR_FORMAT (-6)   /* the file is no container demuxer.library reads */
+
+#define ENGINE_FAILURE_SIZE 160 /* engine_failure()'s sentence, with its NUL */
 
 /* What engine_start() needs to know */
 struct engine_setup
@@ -55,7 +59,7 @@ struct engine_setup
 struct engine_status
 {
 	enum engine_state state; /* what it is doing */
-	LONG error;              /* ENGINE_ERR_* of what stopped the playing, 0 for nothing */
+	LONG error;              /* ENGINE_ERR_* of what stopped the playing or the last open, 0 for nothing */
 	VCTime position;         /* the film's time now */
 	VCTime duration;         /* its length, VC_TIME_UNKNOWN when the file does not say */
 	BOOL seekable;           /* engine_seek() can work */
@@ -112,6 +116,7 @@ LONG engine_subtitle_file(struct engine *engine, CONST_STRPTR name);
 LONG engine_subtitle_font(struct engine *engine, CONST_STRPTR name);
 void engine_subtitle_look(struct engine *engine, ULONG size, ULONG distance);
 void engine_statistics(struct engine *engine, BOOL panel, char *text, ULONG room);
+void engine_failure(struct engine *engine, char *text, ULONG room);
 void engine_end(struct engine *engine);
 LONG engine_open(struct engine *engine, CONST_STRPTR name, const struct display_place *place);
 void engine_close(struct engine *engine);

@@ -193,10 +193,22 @@ static Tag tag_if(BOOL given, Tag tag)
 }
 
 /**
+ * video_fail() - The video stops: its decoder refused or failed.
+ * @engine: the engine
+ * @cause:  the VCERR_* it gave, 0 for none
+ */
+static void video_fail(struct engine *engine, LONG cause)
+{
+	engine->error = ENGINE_ERR_VIDEO;
+	engine->error_cause = cause;
+}
+
+/**
  * video_open() - Open the decoder for the file's video stream.
  * @engine: the engine, the file open
  *
- * Without a video stream or a window to show it in there is no decoder, and that is no error.
+ * Without a video stream or a window to show it in there is no decoder, and
+ * that is no error.  A refusal leaves its VCERR_* in engine->error_cause.
  *
  * Return: 0 or ENGINE_ERR_VIDEO.
  */
@@ -207,7 +219,10 @@ LONG video_open(struct engine *engine)
 		return 0;
 	ULONG format = display_choose_format(engine->display, stream->Codec);
 	if (format == VCF_Unknown)
+	{
+		engine->error_cause = VCERR_NOBACKEND; /* no decoder writes a format the place shows */
 		return ENGINE_ERR_VIDEO;
+	}
 
 	BOOL has_rate = stream->FrameRate.Num > 0 && stream->FrameRate.Den > 0;
 	BOOL has_extradata = stream->ExtradataSize != 0;
@@ -229,6 +244,7 @@ LONG video_open(struct engine *engine)
 	    {tag_if(stream->ColorSpace != VCCS_Unknown, VCA_ColorSpace), stream->ColorSpace},
 	    {VCA_BackendName, (ULONG)engine->video_backend},
 	    {VCA_ConverterName, (ULONG)engine->video_converter},
+	    {VCA_ErrorPtr, (ULONG)&engine->error_cause},
 	    {TAG_DONE, 0},
 	};
 	engine->video_decoder = VC_OpenSessionTagList(tags);
@@ -275,7 +291,7 @@ void video_attach(struct engine *engine)
 	    display_attach(engine->display, engine->video_decoder, engine->video_stream.Codec, &engine->video_shape, &engine->aspect);
 	subtitles_frames_new(engine->subtitles);
 	if (!engine->decoder_sized)
-		engine->error = ENGINE_ERR_VIDEO;
+		video_fail(engine, 0);
 }
 
 /**
@@ -318,7 +334,7 @@ static void event_take(struct engine *engine, const struct VCEvent *event)
 	}
 	else if (event->Event == VCEV_Error)
 	{
-		engine->error = ENGINE_ERR_VIDEO;
+		video_fail(engine, event->Status);
 		engine->video_done = TRUE;
 	}
 }
@@ -392,8 +408,9 @@ static void piece_send(struct engine *engine, const struct DMXPacket *from)
 	packet->Pts = from->Pts;
 	packet->Flags = (engine->head_sent_bytes == 0 ? VCPF_FrameStart : 0) | (piece == left ? VCPF_FrameEnd : 0) |
 	                ((from->Flags & DMXPF_KeyFrame) != 0 ? VCPF_KeyFrame : 0);
-	if (VC_SendPacket(engine->video_decoder, packet) != 0)
-		engine->error = ENGINE_ERR_VIDEO;
+	LONG refusal = VC_SendPacket(engine->video_decoder, packet);
+	if (refusal != 0)
+		video_fail(engine, refusal);
 	engine->head_sent_bytes += piece;
 	if (piece == left)
 	{

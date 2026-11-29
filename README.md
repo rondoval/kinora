@@ -60,13 +60,14 @@ one at 1080p, and full screen then plays less smoothly than the window.
 | | Supported |
 |---|---|
 | Containers | Matroska and WebM (`.mkv`, `.webm`); MP4 and QuickTime (`.mp4`, `.m4v`, `.mov`); MPEG transport streams (`.ts`, `.m2ts`); MPEG programme streams, as VCDs and DVDs hold them (`.mpg`, `.mpeg`, `.vob`); AVI (`.avi`, `.divx`); MPEG-1 and MPEG-2 video alone (`.m1v`, `.m2v`) |
-| Video | H.264; H.265 (HEVC) on a Pi 4 or CM4; on the 68k: MPEG-1, MPEG-2, MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263, Theora |
+| Video | H.264 up to 1080p; H.265 (HEVC) on a Pi 4 or CM4, up to 4K, and 10-bit up to 1080p; on the 68k: MPEG-1, MPEG-2, MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263, Theora |
 | Audio | AAC (LC, HE, HE v2, also as LATM in transport streams); AC-3; E-AC-3; DTS; Dolby TrueHD; MP3; MP2; Opus; Vorbis; FLAC; PCM (8, 16, 24 and 32 bit, 32-bit float); a DVD's LPCM; IMA and Microsoft ADPCM; A-law and µ-law |
 | Subtitles | SubRip, ASS/SSA and MP4 timed text inside the film; a SubRip file (`.srt`) beside it or opened by hand |
 
-Not played: other video codecs (VP8, VP9, AV1, VC-1), picture subtitles (Blu-ray PGS, DVD
-VobSub, DVB), a DVD's menus (its `.vob` files play one at a time), and anything over the
-network. H.264 with B-pictures in AVI, which is rare, comes out of order.
+Not played: other video codecs (VP8, VP9, AV1, VC-1), 10-bit H.264, H.264 above 1080p,
+10-bit H.265 above 1080p (most 4K HDR films), picture subtitles (Blu-ray PGS, DVD VobSub,
+DVB), a DVD's menus (its `.vob` files play one at a time), and anything over the network.
+H.264 with B-pictures in AVI, which is rare, comes out of order.
 
 The codecs the 68k decodes take much of the processor: films of DVD size keep up, larger ones
 may not. Then Kinora skips pictures and the sound goes on. Interlaced video (from television
@@ -131,6 +132,11 @@ from one run to the next.
 
 ## When pictures are dropped, or a film does not play
 
+A film that does not open, or whose video stops, brings up a requester that says why: the
+file could not be read, it is no kind of film Kinora reads, or its video is more than the
+decoder can do (with the video's codec and size). A film whose video stopped plays its sound
+on.
+
 The key I shows what is playing, which codec drivers decode it, and whether it keeps up. The
 ARexx command `STATISTICS` answers the same and more, for a report of a film that does not
 play as it should.
@@ -164,12 +170,13 @@ add `PACKETS 500` for the first 500 packets. Ctrl-C stops it and prints what cam
 ## Driving it from other programs
 
 Kinora's ARexx port is `KINORA`. Its commands: `PLAY`, `PAUSE`, `STOP`, `SEEK <ms>`,
-`OPEN <file>`, `CLOSE`, `ADD <file>`, `NEXT`, `PREVIOUS`, `FULLSCREEN`, `SIZE <width> <height>`,
+`CLOSE`, `ADD <file>`, `NEXT`, `PREVIOUS`, `FULLSCREEN`, `SIZE <width> <height>`,
 `FONT <file>`, `SUBTITLES <file>`, `STATUS`, `STATISTICS`, `TRACKS`, `AUDIO`, `SUBTITLE`,
 `UNIT`, `VOLUME`, `ASPECT`, `DELAY`, `CHAPTERS`, `QUIT`, and:
 
 | Command | Does |
 |---|---|
+| `OPEN <file>` | plays a film in place of the playlist; answers 0, or a negative number and why the film did not open, as the requester says it |
 | `PLAYLIST [SHOW\|HIDE\|CLEAR\|REMOVE n\|UP n\|DOWN n]` | lists the films, the one playing marked `*`; shows or hides the playlist window, or changes the list first (n counts from 1) |
 | `RECENT [n]` | lists the recent films, newest first; with a number, plays that one |
 | `SUBTITLESIZE [percent]`, `SUBTITLEDISTANCE [percent]` | the subtitles' size and distance from the edge, set with a number |

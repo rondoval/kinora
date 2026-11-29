@@ -22,9 +22,13 @@ FONT = Path(__file__).resolve().parents[2] / "dist" / "fonts" / "DejaVuSans.ttf"
 OTHER_FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf")                  # one of the host's, to choose
 HOST_FONT_SIZE = 120        # the size the host draws a cue at, to compare shapes
 ERR_FILE = "-2"             # the engine's answer for a file it cannot use
+ERR_VIDEO = "-4"            # for a video the decoder refuses
+ERR_FORMAT = "-6"           # for a file that is no film
 SLANT = 0x3600 / 0x10000    # how far a slanted glyph leans for each unit up (subtitles_font.c)
 HOG = ("ChangeTaskPri 15\n" + "List >NIL: SYS:Libs ALL\nList >NIL: SYS:Devs ALL\n" * 3)    # a job above the audio task's priority
 RC_ERROR = 10               # ARexx's return code for a command the port does not know
+RAWKEY_B = 0x35             # with Left Amiga, a system requester's rightmost button; ReqAttack's (AmiKit) carry no
+                            # label the agent can find
 
 
 def statistics(player) -> dict[str, str]:
@@ -723,6 +727,28 @@ def test_the_unit_is_taken_or_shared(player, device, material):
         assert not shared()
         moved, _ = advance(player, 3)
         assert moved > 2500 and player.status().error == 0, f"taken again: {moved} ms in 3 s"
+
+
+def test_a_film_that_does_not_open_says_why(player, device, material):
+    """OPEN answers why a film did not open, and a requester beside the player says it without holding the port: a
+    file that is not there, one that is no film, a video the decoder refuses (10-bit H.265 above 1080p). The newest
+    failure's requester replaces the one before, its button takes it away, and a film opened afterwards plays."""
+    refused, short, nonsense = material.ram(films.MAIN10), material.ram(films.SHORT), material.ram("plain.srt")
+    player.start()
+    missing = player.rexx(f"OPEN {device.ram}/missing.mkv")
+    assert missing.startswith(f"{ERR_FILE} The file could not be read: "), missing
+    assert player.rexx(f"OPEN {nonsense}") == f"{ERR_FORMAT} Kinora does not read this kind of file."
+    answer = player.rexx(f"OPEN {refused}")
+    assert answer == f"{ERR_VIDEO} Its video is more than the decoder can do: H.265, 2048x1152.", answer
+    status = player.status()
+    assert status.state == "EMPTY" and status.error == int(ERR_VIDEO)
+    time.sleep(1)
+    assert windows(device).count("Kinora") == 2, "the player and one requester, the newest failure's"
+    device.ami.input_key(RAWKEY_B, qualifiers=device.mod.QUALIFIERS["lamiga"])     # the requester is the active window
+    time.sleep(1)
+    assert windows(device).count("Kinora") == 1, "its button took the requester away"
+    assert player.rexx(f"OPEN {short}") == "0"
+    assert player.playing_at(500).error == 0
 
 
 def test_an_unknown_command_is_refused(player, device, material):

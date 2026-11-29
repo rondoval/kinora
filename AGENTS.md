@@ -137,6 +137,9 @@ holds the rules only: no history, no how-it-works.
   signal, the audio output's "room again", the reader's "packets read" and its timer.
 - The engine draws into the front's window: the front takes the box away
   (`engine_place(engine, NULL)`) before the window closes.
+- A requester the front puts up of its own accord (a film that failed, `gui_failure.c`) is
+  served from the event loop, never waited in: ARexx scripts and the suite drive Kinora
+  while it is up.
 - Going from a screen's imported parts back to the decoder's own frames needs
   `VCA_OutputCount` with the geometry change (videocodec.library 0.6): without it the
   decoder waits for imports for good.

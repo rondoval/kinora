@@ -207,6 +207,8 @@ static void reseek(struct engine *engine)
  * @engine:  the engine
  * @message: the command
  *
+ * A failure is kept in engine->error and engine->error_cause for engine_status() and engine_failure().
+ *
  * Return: 0 or the ENGINE_ERR_* of what failed; then no file is open.
  */
 static LONG handle_open(struct engine *engine, struct engine_message *message)
@@ -214,6 +216,7 @@ static LONG handle_open(struct engine *engine, struct engine_message *message)
 	film_close(engine);
 	video_place(engine, message->with.open.place);
 	engine->error = 0;
+	engine->error_cause = 0;
 	stats_reset(engine);
 
 	LONG error = file_open(engine, message->with.open.name);
@@ -224,10 +227,11 @@ static LONG handle_open(struct engine *engine, struct engine_message *message)
 	if (error == 0 && engine->video_decoder == NULL && engine->audio_decoder == NULL)
 		error = ENGINE_ERR_NOSTREAM;
 	if (error == 0 && !reader_start(engine))
-		error = ENGINE_ERR_FILE;
+		error = ENGINE_ERR_NOMEM;
 	if (error != 0)
 	{
 		film_close(engine);
+		engine->error = error;
 		return error;
 	}
 	engine->state = ENGINE_PAUSED;
@@ -246,6 +250,7 @@ static LONG handle_close(struct engine *engine, struct engine_message *message)
 	(void)message;
 	film_close(engine);
 	engine->error = 0;
+	engine->error_cause = 0;
 	return 0;
 }
 
@@ -509,6 +514,19 @@ static LONG handle_statistics(struct engine *engine, struct engine_message *mess
 	return 0;
 }
 
+/**
+ * handle_failure() - COMMAND_FAILURE: say why the film did not open or its video stopped.
+ * @engine:  the engine
+ * @message: the command
+ *
+ * Return: 0.
+ */
+static LONG handle_failure(struct engine *engine, struct engine_message *message)
+{
+	failure_write(engine, message->with.failure.text, message->with.failure.room);
+	return 0;
+}
+
 /* What does each command, by its number */
 static LONG (*const handlers[COMMAND_END])(struct engine *engine, struct engine_message *message) = {
     [COMMAND_OPEN]          = handle_open,
@@ -528,6 +546,7 @@ static LONG (*const handlers[COMMAND_END])(struct engine *engine, struct engine_
     [COMMAND_DELAYS]        = handle_delays,
     [COMMAND_ASPECT]        = handle_aspect,
     [COMMAND_STATISTICS]    = handle_statistics,
+    [COMMAND_FAILURE]       = handle_failure,
 };
 
 /**
@@ -926,5 +945,17 @@ void engine_aspect(struct engine *engine, LONG width, LONG height)
 void engine_statistics(struct engine *engine, BOOL panel, char *text, ULONG room)
 {
 	struct engine_message message = {.command = COMMAND_STATISTICS, .with.statistics = {.panel = panel, .text = text, .room = room}};
+	command_send(engine, &message);
+}
+
+/**
+ * engine_failure() - Say why the last open failed or the film's video stopped (engine_status.error), as one sentence.
+ * @engine: the engine
+ * @text:   gets the sentence, empty while nothing failed
+ * @room:   its bytes; ENGINE_FAILURE_SIZE holds every one
+ */
+void engine_failure(struct engine *engine, char *text, ULONG room)
+{
+	struct engine_message message = {.command = COMMAND_FAILURE, .with.failure = {.text = text, .room = room}};
 	command_send(engine, &message);
 }

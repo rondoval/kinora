@@ -10,6 +10,7 @@ add_executable(Kinora
     engine/engine_video.c
     engine/engine_audio.c
     engine/engine_stats.c
+    engine/engine_failure.c
     audio/audio_out.c
     audio/audio_low.c
     audio/audio_device.c
@@ -33,6 +34,7 @@ add_executable(Kinora
     gui/gui_rexx.c
     gui/gui_wb.c
     gui/gui_jump.c
+    gui/gui_failure.c
     gui/settings.c
 )
 target_compile_options(Kinora PRIVATE ${KINORA_COMPILE_OPTIONS})

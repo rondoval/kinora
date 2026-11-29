@@ -106,12 +106,15 @@ static void run_seek(struct gui *gui, const char *argument, char *result)
  * run_open() - OPEN file: play a film in place of the playlist.
  * @gui:      the front
  * @argument: the file
- * @result:   unused
+ * @result:   gets 0, or the engine's error and why, as the requester says it ("-6 Kinora does not read this kind of file.")
  */
 static void run_open(struct gui *gui, const char *argument, char *result)
 {
-	(void)result;
-	film_open(gui, (CONST_STRPTR)argument);
+	LONG error = film_open(gui, (CONST_STRPTR)argument);
+	char reason[ENGINE_FAILURE_SIZE] = "";
+	if (error != 0)
+		engine_failure(gui->engine, reason, sizeof(reason));
+	sprintf(result, "%ld%s%s", (long)error, reason[0] != 0 ? " " : "", reason);
 }
 
 /**

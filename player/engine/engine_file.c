@@ -5,6 +5,7 @@
  * every DMX_ call here is made with it held.
  */
 #include <string.h>
+#include <proto/dos.h>
 #include <proto/demuxer.h>
 
 #include "engine_private.h"
@@ -106,17 +107,36 @@ static void subtitle_file_find(struct engine *engine, CONST_STRPTR name)
 }
 
 /**
+ * open_error() - The engine's error for demuxer.library's refusal of a file.
+ * @refusal: DMXERR_* of DMX_OpenTags()
+ *
+ * Return: ENGINE_ERR_FORMAT, ENGINE_ERR_NOMEM, else ENGINE_ERR_FILE.
+ */
+static LONG open_error(LONG refusal)
+{
+	if (refusal == DMXERR_FORMAT)
+		return ENGINE_ERR_FORMAT;
+	return refusal == DMXERR_NOMEM ? ENGINE_ERR_NOMEM : ENGINE_ERR_FILE;
+}
+
+/**
  * file_open() - Open a file and choose what to play of it.
  * @engine: the engine, no file open
  * @name:   the file
  *
- * Return: 0, ENGINE_ERR_FILE or ENGINE_ERR_NOSTREAM.
+ * A file that does not open leaves IoErr() in engine->error_cause.
+ *
+ * Return: 0, ENGINE_ERR_FILE, ENGINE_ERR_FORMAT, ENGINE_ERR_NOMEM or ENGINE_ERR_NOSTREAM.
  */
 LONG file_open(struct engine *engine, CONST_STRPTR name)
 {
-	engine->source = DMX_OpenTags(DMXA_FileName, (ULONG)name, TAG_DONE);
+	LONG refusal = 0;
+	engine->source = DMX_OpenTags(DMXA_FileName, (ULONG)name, DMXA_ErrorPtr, (ULONG)&refusal, TAG_DONE);
 	if (engine->source == NULL)
-		return ENGINE_ERR_FILE;
+	{
+		engine->error_cause = IoErr(); /* what DMXERR_FILE was, as the file system said it */
+		return open_error(refusal);
+	}
 	engine->file_info = (struct DMXInfo){.Size = sizeof(engine->file_info)};
 	DMX_GetInfo(engine->source, &engine->file_info);
 	streams_choose(engine);

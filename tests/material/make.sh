@@ -38,7 +38,7 @@ AUDIO="--disable-avformat --enable-swresample
 VIDEO="--disable-avformat --disable-swresample
 	--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora
 	--enable-parser=mpegvideo,mpeg4video"
-CLIPS="avi and mpeg-ps 3" # the clips' list below: a new one makes everything again
+CLIPS="main10 4" # the clips' list below: a new one makes everything again
 
 # The material made from another list or configurations is made again
 STAMP=$(printf '%s\n' "$DEMUXER" "$AUDIO" "$VIDEO" "$CLIPS" "$(cat "$SOURCE/.kinora-source")" | sha256sum | cut -d' ' -f1)
@@ -166,6 +166,8 @@ video_clip h263.mkv "$CIF" -c:v h263 -b:v 800k -g 50
 video_clip flv1.mkv "$MOVING" -c:v flv -b:v 1200k -g 50
 video_clip theora.mkv "$MOVING" -c:v libtheora -b:v 1200k -g 50
 $FF $MOVING -an -c:v libvpx -b:v 1200k vp8.webm
+# a second of 10-bit H.265 above 1080p, which rpivid.codec refuses: the player's word on a film that does not open
+$FF -f lavfi -i testsrc2=s=2048x1152:r=25:d=1 -an -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p10le main10.mkv
 
 # the same codecs in AVI and in programme streams: times in decode order (Xvid, and DivX 5's packed B-pictures,
 # which tests/material/avi_pack.py makes), and an MPEG-1 and a DVD's MPEG-2 programme stream

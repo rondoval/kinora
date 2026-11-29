@@ -135,6 +135,17 @@ static const char *name_of(const char *const *names, ULONG count, ULONG codec)
 }
 
 /**
+ * video_codec_name() - A video codec's name, as the statistics and the failures say it.
+ * @codec: VCC_*
+ *
+ * Return: the name, "?" for a codec without one.
+ */
+const char *video_codec_name(ULONG codec)
+{
+	return name_of(video_codec_names, ARRAY_COUNT(video_codec_names), codec);
+}
+
+/**
  * stats_reset() - Start counting anew, for a file just opened.
  * @engine: the engine
  */
@@ -236,7 +247,7 @@ static void line_video(struct engine *engine, struct text *text)
 		return;
 	}
 	text_add(text, "Video: %s %ldx%ld",
-	         name_of(video_codec_names, ARRAY_COUNT(video_codec_names), stream->Codec),
+	         video_codec_name(stream->Codec),
 	         (long)engine->video_shape.Crop.Width,
 	         (long)engine->video_shape.Crop.Height);
 	if (stream->FrameRate.Num > 0 && stream->FrameRate.Den > 0)
