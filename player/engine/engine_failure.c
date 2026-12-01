@@ -64,6 +64,22 @@ static const struct reason *reason_for(LONG error, LONG cause)
 }
 
 /**
+ * fault_write() - Write the file system's word on an IoErr() code, after a colon.
+ * @code: the code
+ * @text: gets ": " and the message; left as it is for code 0
+ * @room: its bytes
+ */
+static void fault_write(LONG code, char *text, ULONG room)
+{
+	char fault[FAULT_SIZE];
+	LONG length = Fault(code, NULL, (STRPTR)fault, sizeof(fault)); /* 0 for code 0 */
+	if (length > 0 && fault[length - 1] == '\n')
+		fault[--length] = 0; /* a code without a message: "Error code <n>\n" */
+	if (length > 0)
+		snprintf(text, room, ": %s", fault);
+}
+
+/**
  * detail_write() - Write what follows a reason's sentence.
  * @engine: the engine
  * @detail: what to write
@@ -73,13 +89,11 @@ static const struct reason *reason_for(LONG error, LONG cause)
 static void detail_write(const struct engine *engine, enum reason_detail detail, char *text, ULONG room)
 {
 	const struct DMXStream *stream = &engine->video_stream;
-	char fault[FAULT_SIZE];
 	text[0] = 0;
 	switch (detail)
 	{
 	case DETAIL_DOS:
-		if (engine->error_cause != 0 && Fault(engine->error_cause, NULL, (STRPTR)fault, sizeof(fault)) > 0)
-			snprintf(text, room, ": %s", fault);
+		fault_write(engine->error_cause, text, room);
 		break;
 	case DETAIL_VIDEO:
 		if (stream->Width != 0 && stream->Height != 0)
