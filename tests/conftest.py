@@ -23,7 +23,8 @@ from emu68test import plugin  # noqa: E402
 from emu68test.install import Installer  # noqa: E402
 from emu68test.results import HarnessError  # noqa: E402
 from kinoratest.material import Material  # noqa: E402
-from kinoratest.player import Player  # noqa: E402
+from kinoratest.peer import NetServer  # noqa: E402
+from kinoratest.player import Player, settings_without_places  # noqa: E402
 
 plugin.configure(plugin.Suite(name="Kinora", component="kinora", tests_dir=TESTS, ram="RAM:kn"))
 pytest_plugins = ["emu68test.plugin"]
@@ -99,9 +100,22 @@ def material(device) -> Material:
     return Material(ROOT, device)
 
 
+@pytest.fixture(scope="session")
+def netserver(request, device, material) -> NetServer:
+    """The network tests' server on the PC (kinoratest/netserver.py), serving the test material; started when it is not
+    running, and stopped at the end if this session started it."""
+    material.path("a.mkv")          # the material made first, when it is not there
+    server = NetServer(material.dir, device.ami.host)
+    plugin.session(request.config).report.header.append(server.ensure())
+    yield server
+    server.stop()
+
+
 @pytest.fixture
 def player(device):
-    """Kinora, not yet started: a test starts it with its films. It is ended after the test, whatever happened."""
-    kinora = Player(device, KINORA)
-    yield kinora
-    kinora.quit()
+    """Kinora, not yet started: a test starts it with its films. It is ended after the test, whatever happened. Its
+    settings are the machine's without the places films were left at, and the machine's come back after the test."""
+    with settings_without_places(device):
+        kinora = Player(device, KINORA)
+        yield kinora
+        kinora.quit()

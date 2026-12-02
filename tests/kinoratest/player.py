@@ -4,11 +4,42 @@ player.py - Kinora on the Amiga, started detached and driven through its ARexx p
 """
 from __future__ import annotations
 
+import contextlib
 import time
 from dataclasses import dataclass
 
+from emu68test import screen
+
 PORT_WAIT_S = 20
-STATES = ("EMPTY", "PAUSED", "PLAYING", "ENDED")
+PREFS = ("ENVARC:Kinora.prefs", "ENV:Kinora.prefs")    # the settings for later runs, and for this one
+STATES = ("EMPTY", "PAUSED", "PLAYING", "ENDED", "OPENING")
+
+
+@contextlib.contextmanager
+def settings_without_places(device):
+    """The settings without the places films were left at (their resume= lines) while the block runs, and the machine's
+    own put back after it: a place one test leaves does not make the next test's film ask whether to go on."""
+    try:
+        old = device.download(PREFS[0])
+    except device.mod.AmigaError:
+        old = None
+    if old is not None:
+        kept = b"".join(line for line in old.splitlines(keepends=True) if not line.startswith(b"resume="))
+        for name in PREFS:
+            device.upload_bytes(name, kept)
+    try:
+        yield
+    finally:
+        if old is not None:
+            for name in PREFS:
+                device.upload_bytes(name, old)
+        else:
+            device.delete(*PREFS)
+
+
+def windows(device) -> list[str]:
+    """The titles of the frontmost screen's windows."""
+    return [found.group(5) for line in device.ami.ui_tree().splitlines() if (found := screen.WINDOW_RE.match(line))]
 
 
 @dataclass

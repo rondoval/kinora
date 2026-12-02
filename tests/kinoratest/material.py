@@ -20,6 +20,11 @@ IN_CONTAINERS = ("xvid.avi", "divx_packed.avi", "divx3.avi", "mpeg1.mpg", "mpeg2
 FILM = "film.mkv"           # 720p25, 40 s, two audio tracks, a SubRip track, three chapters
 PLAIN = "plain.mkv"         # the same picture, one audio track; plain.srt lies beside it
 SHORT = "short.mkv"         # six seconds, for the playlist
+HLS_TS = "hls_ts/index.m3u8"                # the plain film's first 20 s, two-second TS segments: a recorded playlist
+HLS_FMP4 = "hls_fmp4/master.m3u8"           # its first 12 s, fragmented MP4, the sound a rendition of its own
+HLS_VARIANTS = "hls_variants/master.m3u8"   # 360p, 720p, 4K H.264 and 10-bit 4K H.265, four seconds each
+HLS_MISLEADING = "hls_variants/misleading.m3u8"  # "360p" without codecs that is the 4K, then 720p
+HLS_VARIANT_DRAWERS = ("v360", "v720", "v2160", "v2160hdr")
 MAIN10 = "main10.mkv"       # a second of 10-bit H.265 at 2048x1152: more than rpivid.codec takes
 WORLD = "world.srt"         # one cue from 1 to 39 s, in three alphabets
 STYLES = "styles.srt"       # cues of eight seconds from 1, 9, 17 and 25 s: slanted, plain, heavy, at the top
@@ -47,6 +52,16 @@ class Material:
         """@name in the suite's RAM: drawer, uploaded when it is not there yet."""
         remote = f"{self.device.ram}/{name}"
         self.device.upload_once(self.path(name), remote)
+        return remote
+
+    def ram_drawer(self, name: str) -> str:
+        """The drawer @name of the material (HLS's segments beside their playlist) in the suite's RAM: drawer, its files
+        uploaded when they are not there yet."""
+        remote = f"{self.device.ram}/{name}"
+        self.device.exec(f"MakeDir >NIL: {remote}", timeout=15)
+        for local in sorted(self.path(name).iterdir()):
+            if local.is_file() and not local.name.endswith(".ffprobe"):
+                self.device.upload_once(local, f"{remote}/{local.name}")
         return remote
 
     def packet_counts(self, name: str) -> list[int]:

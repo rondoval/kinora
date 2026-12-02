@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Kinora's test suite.
 #
-#   run.sh host [pytest options]    the code gates; no Amiga
+#   run.sh host [pytest options]    the code gates and the parsers' host tests; no Amiga
 #   run.sh hw [pytest options]      the libraries, their tools and the player on an Amiga:
 #                                   run.sh hw --server amiga-pi4 [-k name] [--no-install]
 #   run.sh train [pytest options]   the profile-guided build's training round on an Amiga, with a
@@ -33,7 +33,7 @@ places="--build-dir=$root/build --install-dir=$root/install --amimcp=${AMIMCP:-$
 case "${1:-}" in
     host)
         shift
-        exec "$venv/bin/python" -m pytest $places gates "$@"
+        exec "$venv/bin/python" -m pytest $places gates host "$@"
         ;;
     hw)
         shift

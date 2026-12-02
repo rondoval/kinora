@@ -2,6 +2,7 @@
 """Kinora itself, started on the Amiga and driven through its ARexx port: playing, seeking, tracks, subtitles on the
 screen, full screen, the picture's shape, the playlist and the settings."""
 import contextlib
+import re
 import time
 from pathlib import Path
 
@@ -11,12 +12,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 from emu68test import screen
 from kinoratest import material as films
+from kinoratest.player import windows
 
 PREFS = "ENVARC:Kinora.prefs"
 WHITE = 250                 # a channel of a subtitle's body is at least this
 ONE_LINE = (0.75, 0.09)     # where a cue of one line stands in the window: from this of its height down, this high
 BRIGHT = 170                # and of a pixel at its edge, half covered, this
 FILM_AUDIO, FILM_AUDIO_2, FILM_SUBTITLES = 1, 2, 3     # the film's streams
+GOP_MS = 2000               # the film has a key frame every two seconds
 TRACK_FILE = -2
 FONT = Path(__file__).resolve().parents[2] / "dist" / "fonts" / "DejaVuSans.ttf"       # the font Kinora draws with
 OTHER_FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf")                  # one of the host's, to choose
@@ -27,8 +30,13 @@ ERR_FORMAT = "-6"           # for a file that is no film
 SLANT = 0x3600 / 0x10000    # how far a slanted glyph leans for each unit up (subtitles_font.c)
 HOG = ("ChangeTaskPri 15\n" + "List >NIL: SYS:Libs ALL\nList >NIL: SYS:Devs ALL\n" * 3)    # a job above the audio task's priority
 RC_ERROR = 10               # ARexx's return code for a command the port does not know
+RAWKEY_V = 0x34             # with Left Amiga, a system requester's leftmost button
 RAWKEY_B = 0x35             # with Left Amiga, a system requester's rightmost button; ReqAttack's (AmiKit) carry no
                             # label the agent can find
+STATUS_QUICK_S = 0.3        # a STATUS round trip longer than this leaves a measurement uncertain by as much
+ADVANCE_TRIES = 3           # measurements made before one is taken whatever its round trips
+ROOT = Path(__file__).resolve().parents[2]
+ABOUT_TITLE = "About Kinora"
 
 
 def statistics(player) -> dict[str, str]:
@@ -36,12 +44,26 @@ def statistics(player) -> dict[str, str]:
     return dict(line.split(": ", 1) for line in player.rexx("STATISTICS").splitlines() if ": " in line)
 
 
+def timed_status(player):
+    """STATUS, and how long its round trip took in the host's time."""
+    began = time.time()
+    status = player.status()
+    return status, time.time() - began
+
+
 def advance(player, seconds: float) -> tuple[int, int]:
-    """How far the film's time and its count of pictures shown move in @seconds of the host's time."""
-    before = player.status()
-    time.sleep(seconds)
-    after = player.status()
-    return after.position_ms - before.position_ms, after.shown - before.shown
+    """How far the film's time and its count of pictures shown move in @seconds of the host's time.
+
+    The Amiga reads the position somewhere within a STATUS round trip, and the agent sometimes answers a second or two
+    late: such a round trip leaves the measurement off by as much, and it is made again (a full run on 2026-12-01 had
+    the film 2 s ahead of the host that way, in tests that pass on their own)."""
+    for attempt in range(ADVANCE_TRIES):
+        before, took_before = timed_status(player)
+        time.sleep(seconds)
+        after, took_after = timed_status(player)
+        if max(took_before, took_after) < STATUS_QUICK_S or attempt == ADVANCE_TRIES - 1:
+            return after.position_ms - before.position_ms, after.shown - before.shown
+    raise AssertionError("not reached")
 
 
 def subtitle_box(device, name: str = "subtitles", top: float = 0.62, height: float = 0.17) -> np.ndarray:
@@ -86,11 +108,6 @@ def likeness(shape: np.ndarray, text: str, font: Path = FONT, slant: float = 0.0
     host = Image.fromarray(cropped(np.asarray(picture) >= 128)).resize((shape.shape[1], shape.shape[0]), Image.BILINEAR)
     host = np.asarray(host)
     return float((host & shape).sum()) / float((host | shape).sum())
-
-
-def windows(device) -> list[str]:
-    """The titles of the frontmost screen's windows."""
-    return [found.group(5) for line in device.ami.ui_tree().splitlines() if (found := screen.WINDOW_RE.match(line))]
 
 
 def text_rows(shot: np.ndarray, without: np.ndarray) -> np.ndarray:
@@ -470,13 +487,15 @@ def test_the_full_screen_controls_are_in_every_part(player, device, material):
     time.sleep(1.5)
     feet = []
     for part in range(3):
-        device.ami.input_move(760 + part, height // 2)          # the controls go three seconds after the last move
+        # the controls go three seconds after the last move, and a "move" to where the pointer is moves nothing: each
+        # goes somewhere new (the warm-up's last was to 760, which part 0's move once repeated)
+        device.ami.input_move(800 + 20 * part, height // 2)
         feet.append(screen.screenshot(device, (0, part * height + height - 40, width, 30), name=f"foot{part}").astype(int))
     assert feet[0].std() > 5, "no controls at the screen's foot"
     for part in (1, 2):
         same = float((np.abs(feet[part] - feet[0]).max(axis=2) < 30).mean())
         assert same > 0.97, f"part {part} carries {same:.2f} of the controls' rows"
-    device.ami.input_move(800, height // 2)
+    device.ami.input_move(900, height // 2)
     moved, shown = advance(player, 2)
     assert abs(moved - 2000) < 500 and shown >= 2 * films.FRAME_RATE * 3 // 5, f"with the controls up: {moved} ms, {shown} pictures in 2 s"
     assert player.rexx("FULLSCREEN") == "0"
@@ -673,6 +692,80 @@ def test_recent_films_are_kept_newest_first_and_opened(player, device, material)
         assert recent[:2] == [f"recent={short}", f"recent={film}"] and len(recent) <= 5
 
 
+def requester_answer(player, device, rawkey: int) -> None:
+    """Answer the question the player put up (Left Amiga with V for its first button, B for its last), and see it go."""
+    player.wait_for(lambda _: windows(device).count("Kinora") == 2, 10, "the question")
+    device.ami.input_key(rawkey, qualifiers=device.mod.QUALIFIERS["lamiga"])     # the requester is the active window
+    player.wait_for(lambda _: windows(device).count("Kinora") == 1, 10, "the question answered")
+
+
+def left_at(player) -> int:
+    """Where the newest recent film was left, as RESUME says it: milliseconds, 0 for its start."""
+    return int(player.rexx("RESUME").splitlines()[0])
+
+
+def test_a_film_goes_on_where_it_was_left(player, device, material):
+    """A film closed on its way keeps its place among the recent films; opened again from there, it asks: Continue
+    goes on from the place, From the start from the start. One that played to its end, or was closed in its first
+    ten seconds, plays from its start without asking; the place is in the settings after the run. OPEN never asks."""
+    film = material.ram(films.FILM)
+    player.start()
+    assert player.rexx(f"OPEN {film}") == "0"
+    player.playing_at(500)
+    player.rexx("SEEK 20000")
+    player.playing_at(20500)
+    player.rexx("CLOSE")
+    assert 20000 <= left_at(player) < 26000
+    player.rexx("RECENT 1")
+    requester_answer(player, device, RAWKEY_V)
+    status = player.playing_at(20000 - GOP_MS)
+    assert status.position_ms < 26000, "it went on from where it was left"
+    player.rexx("CLOSE")
+    player.rexx("RECENT 1")
+    requester_answer(player, device, RAWKEY_B)
+    assert player.playing_at(500).position_ms < 5000, "it started from its start"
+    player.rexx("SEEK 37000")
+    player.wait_for(lambda s: s.state == "ENDED", 20, "the film's end")
+    player.rexx("CLOSE")
+    assert left_at(player) == 0, "a film that ended plays from its start"
+    assert player.rexx(f"OPEN {film}") == "0"
+    player.playing_at(3000)
+    player.rexx("CLOSE")
+    assert left_at(player) == 0, "a film closed in its first seconds plays from its start"
+    player.rexx("RECENT 1")
+    player.playing_at(500)                          # no question
+    player.rexx("SEEK 30000")
+    player.playing_at(30500)
+    assert player.rexx(f"OPEN {film}") == "0"       # OPEN, a script's, never asks
+    assert player.playing_at(500).position_ms < 5000
+    player.rexx("SEEK 15000")
+    player.playing_at(15500)
+    player.quit()
+    lines = device.download_text(PREFS).splitlines()
+    place = lines.index(f"recent={film}")
+    assert lines[place + 1].startswith("resume=") and 15000 <= int(lines[place + 1][len("resume="):]) < 21000
+
+
+def test_the_languages_preferred_choose_the_tracks(player, material):
+    """AUDIOLANGUAGES and SUBTITLELANGUAGES: from the next film on, the audio track and the subtitles of the first
+    language preferred the film has (by any of its codes: "pl" is "pol"); none preferred, the film's default and no
+    subtitles."""
+    film = material.ram(films.FILM)
+    player.start()
+    assert player.rexx("AUDIOLANGUAGES fre, pl") == "fre, pl"
+    assert player.rexx("SUBTITLELANGUAGES eng") == "eng"
+    assert player.rexx(f"OPEN {film}") == "0"
+    player.playing_at(500)
+    assert [(track.stream, track.selected) for track in player.tracks()] == \
+        [(FILM_AUDIO, False), (FILM_AUDIO_2, True), (FILM_SUBTITLES, True)]
+    assert player.rexx("AUDIOLANGUAGES NONE") == ""
+    assert player.rexx("SUBTITLELANGUAGES NONE") == ""
+    assert player.rexx(f"OPEN {film}") == "0"
+    player.playing_at(500)
+    assert [(track.stream, track.selected) for track in player.tracks()] == \
+        [(FILM_AUDIO, True), (FILM_AUDIO_2, False), (FILM_SUBTITLES, False)]
+
+
 def test_the_playlist_window_and_the_words_its_buttons_stand_for(player, device, material):
     """PLAYLIST SHOW opens the playlist window and HIDE closes it, its place kept in the settings. Moving the open
     film down takes its mark along; taking it out leaves it playing, unmarked, the film before its place being the
@@ -749,6 +842,31 @@ def test_a_film_that_does_not_open_says_why(player, device, material):
     assert windows(device).count("Kinora") == 1, "its button took the requester away"
     assert player.rexx(f"OPEN {short}") == "0"
     assert player.playing_at(500).error == 0
+
+
+def project_version(cmake: Path) -> str:
+    """The version a CMake project sets: "0.3"."""
+    found = re.search(r"project\(\S+ VERSION (\d+\.\d+)", cmake.read_text())
+    assert found, cmake
+    return found.group(1)
+
+
+def test_about_says_the_versions(player, device):
+    """ABOUT puts the About requester up and answers its text: Kinora's version and date, and the libraries' as built
+    with it; the requester's button takes it away."""
+    player.start()
+    kinora = project_version(ROOT / "CMakeLists.txt")
+    video = project_version(ROOT / "external" / "videocodec-library" / "CMakeLists.txt")
+    lines = player.rexx("ABOUT").splitlines()
+    assert re.fullmatch(rf"Kinora {re.escape(kinora)} \(\d\d\.\d\d\.\d{{4}}\).*", lines[0]), lines
+    for library in (f"demuxer.library {kinora}", f"audiocodec.library {kinora}", f"videocodec.library {video}"):
+        assert library in lines, lines
+    time.sleep(1)
+    assert ABOUT_TITLE in windows(device)
+    device.ami.input_key(RAWKEY_B, qualifiers=device.mod.QUALIFIERS["lamiga"])     # the requester is the active window
+    time.sleep(1)
+    assert ABOUT_TITLE not in windows(device)
+    assert player.status().state == "EMPTY", "the player stood by meanwhile"
 
 
 def test_an_unknown_command_is_refused(player, device, material):

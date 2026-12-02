@@ -28,7 +28,7 @@ COMMON="--disable-everything --disable-programs --disable-doc --disable-network 
 	--disable-autodetect --disable-asm --disable-inline-asm --disable-debug --disable-avdevice
 	--disable-avfilter --disable-swscale --disable-iconv --enable-static --pkg-config=false"
 # scripts/build-ffmpeg.sh's configurations, and the file protocol the host's demuxer reads by
-DEMUXER="--disable-swresample --enable-demuxer=matroska,mov,mpegts,avi,mpegps,mpegvideo,m4v --enable-protocol=file
+DEMUXER="--disable-swresample --enable-demuxer=matroska,mov,mpegts,avi,mpegps,mpegvideo,m4v,mp3,aac,ogg,flac,hls,ac3,eac3 --enable-protocol=file
 	--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,dca,opus,vorbis,flac,mpegvideo,mpeg4video
 	--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,mpeg4_unpack_bframes"
 AUDIO="--disable-avformat --enable-swresample
@@ -38,7 +38,7 @@ AUDIO="--disable-avformat --enable-swresample
 VIDEO="--disable-avformat --disable-swresample
 	--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora
 	--enable-parser=mpegvideo,mpeg4video"
-CLIPS="main10 4" # the clips' list below: a new one makes everything again
+CLIPS="main10 radio hls 7" # the clips' list below: a new one makes everything again
 
 # The material made from another list or configurations is made again
 STAMP=$(printf '%s\n' "$DEMUXER" "$AUDIO" "$VIDEO" "$CLIPS" "$(cat "$SOURCE/.kinora-source")" | sha256sum | cut -d' ' -f1)
@@ -67,6 +67,8 @@ host_ffmpeg audio "$AUDIO"
 host_ffmpeg video "$VIDEO"
 
 gcc -O2 -I"$HOST/demuxer" -I"$SOURCE" "$HERE/pkdump.c" -o "$OUT/pkdump" \
+	-L"$HOST/demuxer/libavformat" -L"$HOST/demuxer/libavcodec" -L"$HOST/demuxer/libavutil" -lavformat -lavcodec -lavutil -lm
+gcc -O2 -I"$HOST/demuxer" -I"$SOURCE" "$HERE/pkcount.c" -o "$OUT/pkcount" \
 	-L"$HOST/demuxer/libavformat" -L"$HOST/demuxer/libavcodec" -L"$HOST/demuxer/libavutil" -lavformat -lavcodec -lavutil -lm
 gcc -O2 -I"$HOST/audio" -I"$SOURCE" "$HERE/adec.c" -o "$OUT/adec-host" \
 	-L"$HOST/audio/libavcodec" -L"$HOST/audio/libswresample" -L"$HOST/audio/libavutil" -lavcodec -lswresample -lavutil -lm
@@ -116,6 +118,30 @@ audio_clip msadpcm_st.avi stereo -c:a adpcm_ms
 audio_clip alaw_st.avi stereo -c:a pcm_alaw
 audio_clip mulaw_st.avi stereo -c:a pcm_mulaw
 audio_clip lpcm_st.vob stereo -c:a pcm_dvd
+
+# the demuxers a radio's stream comes through, by their files: twenty seconds of each, with the packets the very
+# FFmpeg the library is built from counts in them (pkdump), in ffprobe's form. The MP3 has no tags and no Xing frame,
+# as a radio's stream has none: played over and over, it is one stream of frames
+radio_clip() # <file> <encoder options>
+{
+	local name=$1
+	shift
+	$FF $SOUND -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -t 20 "$@" "$name"
+	./pkdump "$name" "$name.kpk" | sed -E 's/.* packets=([0-9]+)$/audio,\1/' > "$name.ffprobe"
+	rm "$name.kpk"
+}
+radio_clip radio.mp3 -c:a libmp3lame -b:a 128k -write_xing 0 -id3v2_version 0
+radio_clip radio.aac -c:a aac -b:a 128k -f adts
+radio_clip radio.ogg -c:a libvorbis
+radio_clip radio.opus -c:a libopus -b:a 96k
+radio_clip radio.flac -c:a flac
+# an Ogg radio's titles: two links of ten seconds, each with its title in its comments, chained; the first's packets
+# beside it, where the second title comes
+radio_clip first.ogg -c:a libvorbis -t 10 -fflags +bitexact -metadata artist=Kinora -metadata title="First song"
+radio_clip second.ogg -c:a libvorbis -t 10 -fflags +bitexact -serial_offset 7 -metadata artist=Kinora -metadata title="Second song"
+cat first.ogg second.ogg > chained.ogg
+./pkdump chained.ogg chained.ogg.kpk | sed -E 's/.* packets=([0-9]+)$/audio,\1/' > chained.ogg.ffprobe
+rm chained.ogg.kpk second.ogg second.ogg.ffprobe
 
 # the player's film: forty seconds of 720p with a frame counter, two audio tracks, subtitles, three chapters;
 # and the same picture with one audio track and the subtitles in a file beside it
@@ -180,6 +206,47 @@ $FF $MOVING -an -c:v mpeg4 -b:v 1200k -bf 1 -g 50 -vtag DX50 divx_unpacked.avi
 python3 "$HERE/avi_pack.py" divx_unpacked.avi divx_packed.avi
 rm divx_unpacked.avi
 video_references divx_packed.avi
+
+# HLS (architecture 4.2), each with the packets the library's own FFmpeg reads from it (pkcount): the plain film's
+# first twenty seconds in two-second segments of a transport stream, a recorded playlist (which the test server also
+# plays live, a window moving along it); its first twelve as fragmented MP4, the sound a rendition of its own under a
+# master; and a master of four variants of four seconds: 360p and 720p H.264, which fit a 1080p screen, 4K H.264,
+# which the VideoCore does not decode, and 10-bit 4K H.265, which rpivid.codec takes only up to 1080p
+HLS_VOD="-f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type vod"
+mkdir -p hls_ts hls_fmp4 hls_variants
+# shellcheck disable=SC2086
+$FF -i plain.mkv -t 20 -c copy $HLS_VOD -hls_segment_filename hls_ts/seg%02d.ts hls_ts/index.m3u8
+# shellcheck disable=SC2086
+$FF -i plain.mkv -t 12 -map 0:v -map 0:a -c copy $HLS_VOD -hls_segment_type fmp4 \
+	-var_stream_map "v:0,agroup:sound a:0,agroup:sound,language:eng,default:yes" -master_pl_name master.m3u8 \
+	-hls_segment_filename "hls_fmp4/%v/seg%d.m4s" "hls_fmp4/%v/index.m3u8"
+hls_variant() # <drawer> <picture> <encoder options>
+{
+	local drawer=$1 size=$2
+	shift 2
+	mkdir -p "hls_variants/$drawer"
+	# shellcheck disable=SC2086
+	$FF -f lavfi -i testsrc2=s="$size":r=25:d=4 -f lavfi -i sine=f=440:d=4:r=48000 "$@" -c:a aac -ac 2 $HLS_VOD \
+		-hls_segment_filename "hls_variants/$drawer/seg%d.ts" "hls_variants/$drawer/index.m3u8"
+	./pkcount "hls_variants/$drawer/index.m3u8" > "hls_variants/$drawer/index.m3u8.ffprobe"
+}
+hls_variant v360 640x360 -c:v libx264 -profile:v main -g 50 -b:v 600k
+hls_variant v720 1280x720 -c:v libx264 -profile:v main -g 50 -b:v 2M
+hls_variant v2160 3840x2160 -c:v libx264 -preset ultrafast -profile:v high -g 50 -b:v 8M
+hls_variant v2160hdr 3840x2160 -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -x265-params log-level=error:keyint=50 -b:v 8M
+printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,FRAME-RATE=25.000,CODECS="avc1.4d401e,mp4a.40.2"' 'v360/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,FRAME-RATE=25.000,CODECS="avc1.4d401f,mp4a.40.2"' 'v720/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=12000000,RESOLUTION=3840x2160,FRAME-RATE=25.000,CODECS="avc1.640033,mp4a.40.2"' 'v2160/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=16000000,RESOLUTION=3840x2160,FRAME-RATE=25.000,CODECS="hvc1.2.4.L153.B0,mp4a.40.2"' \
+	'v2160hdr/index.m3u8' > hls_variants/master.m3u8
+# a master that misleads: its first variant says 360p and names no codecs, and is the 4K H.264, which the VideoCore
+# refuses once it sees the stream; the player then opens the second, 720p
+printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' '#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=640x360' 'v2160/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"' 'v720/index.m3u8' \
+	> hls_variants/misleading.m3u8
+./pkcount hls_ts/index.m3u8 > hls_ts/index.m3u8.ffprobe
+./pkcount hls_fmp4/master.m3u8 > hls_fmp4/master.m3u8.ffprobe
 
 printf '%s\n' "$STAMP" > .complete
 echo "material in $OUT"
