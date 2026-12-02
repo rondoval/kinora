@@ -120,3 +120,17 @@ function(kinora_ffmpeg_binary target)
         target_link_libraries(${target} PRIVATE gcov)
     endif()
 endfunction()
+
+# kinora_libnix_library(<target>): a library on libnix's library start-up (-ramiga-lib: the
+# resident tag and the standard vectors), stripped. That start-up's resident tag says version 0
+# whatever LibVersion says, and the loader refuses an OpenLibrary() for a higher version before
+# the library's init runs: scripts/romtag-version.py writes the project's version (LibVersion,
+# KINORA_VERSION) into the tag after the link.
+function(kinora_libnix_library target)
+    target_link_options(${target} PRIVATE -ramiga-lib -s)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/romtag-version.py"
+                "$<TARGET_FILE:${target}>" ${PROJECT_VERSION_MAJOR}
+        VERBATIM
+    )
+endfunction()

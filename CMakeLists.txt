@@ -24,6 +24,8 @@ add_compile_definitions(
 # emu68-common (external/emu68-common): the SFD generator, debug output, the test harness.
 # scripts/docker-build.sh builds it first and passes its prefix.
 find_package(Emu68Common 2.3 CONFIG REQUIRED)
+# Python runs scripts/romtag-version.py after each libnix library's link (ffmpeg/CMakeLists.txt).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The video libraries, repositories of their own that Kinora builds and ships:
 # external/videocodec-library (videocodec.library, videocore.codec, vcjpeg.datatype, VCInfo,

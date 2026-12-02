@@ -51,7 +51,7 @@ COPY="$BUILD/source"
 case "$CONFIGURATION" in
 demuxer)
 	PARTS="--disable-swresample
-		--enable-demuxer=matroska,mov,mpegts,avi,mpegps,mpegvideo,m4v
+		--enable-demuxer=matroska,mov,mpegts,avi,mpegps,mpegvideo,m4v,mp3,aac,ogg,flac,hls,ac3,eac3
 		--enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,dca,opus,vorbis,flac,mpegvideo,mpeg4video
 		--enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,mpeg4_unpack_bframes"
 	;;

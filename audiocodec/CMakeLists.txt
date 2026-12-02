@@ -39,8 +39,7 @@ target_include_directories(ffmpegaudio_codec PRIVATE
     ${CMAKE_SOURCE_DIR}/ffmpeg
 )
 target_link_libraries(ffmpegaudio_codec PRIVATE Kinora::ffmpeg_audio)
-# libnix's library start-up: the resident tag and the standard vectors
-target_link_options(ffmpegaudio_codec PRIVATE -ramiga-lib -s)
+kinora_libnix_library(ffmpegaudio_codec)
 kinora_ffmpeg_binary(ffmpegaudio_codec)
 set_target_properties(ffmpegaudio_codec PROPERTIES
     OUTPUT_NAME ffmpegaudio

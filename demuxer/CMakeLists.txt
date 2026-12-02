@@ -18,10 +18,7 @@ target_compile_options(demuxer_library PRIVATE ${KINORA_COMPILE_OPTIONS})
 target_include_directories(demuxer_library PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/ffmpeg
-)
-target_link_libraries(demuxer_library PRIVATE Kinora::ffmpeg_demuxer)
-# libnix's library start-up: the resident tag and the standard vectors
-target_link_options(demuxer_library PRIVATE -ramiga-lib -s)
+kinora_libnix_library(demuxer_library)
 kinora_ffmpeg_binary(demuxer_library)
 set_target_properties(demuxer_library PROPERTIES
     OUTPUT_NAME demuxer
