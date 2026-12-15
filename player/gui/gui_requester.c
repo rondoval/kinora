@@ -3,6 +3,7 @@
  * gui_requester.c - the requesters Kinora puts up beside the player's window:
  *
  * - why a film did not open, or why its video stopped;
+ * - why the full screen was left: it did not take the pictures;
  * - About: Kinora's version, and those of the libraries it runs with;
  * - the question whether to go on where a film was left.  The answer opens the film.
  *
@@ -103,6 +104,17 @@ void failure_follow(struct gui *gui, const struct engine_status *status)
 	char reason[ENGINE_FAILURE_SIZE];
 	engine_failure(gui->engine, reason, sizeof(reason));
 	failure_tell(gui, gui->film_name, gui->film_title, reason);
+}
+
+/**
+ * refusal_tell() - Say in a requester why the full screen was left: it does not take the pictures.
+ * @gui:    the front, the full screen left
+ * @reason: why, as a sentence (display_refusal_write())
+ */
+void refusal_tell(struct gui *gui, const char *reason)
+{
+	ULONG arguments[] = {(ULONG)reason};
+	requester_show(gui, "Kinora", "Kinora cannot go full screen.\n\n%s", "OK", arguments);
 }
 
 /**

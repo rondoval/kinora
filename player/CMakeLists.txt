@@ -33,6 +33,7 @@ add_executable(Kinora
     display/display_format.c
     display/display_window.c
     display/display_screen.c
+    display/display_refusal.c
     subtitles/subtitles.c
     subtitles/subtitles_cues.c
     subtitles/subtitles_text.c

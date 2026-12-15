@@ -223,6 +223,8 @@ struct gui
 	WORD pointer_x;               /* where the pointer last was on it */
 	WORD pointer_y;               /* and how far down */
 	ULONG strip_idle_ticks;       /* ticks since the pointer last moved or a control was used over the full screen */
+	char screen_refused[DISPLAY_REFUSAL_SIZE]; /* why the last full screen asked for was refused, as the requester says
+	                                              it; empty when it was not */
 
 	/* The tick, and what it keeps going */
 	struct wake_timer tick;      /* runs out every TICK_MICROSECONDS */
@@ -325,6 +327,7 @@ void menu_used(struct gui *gui, UWORD code);
 
 /* gui_screen.c */
 void full_screen_toggle(struct gui *gui);
+void full_screen_follow(struct gui *gui, const struct engine_status *status);
 void full_screen_close(struct gui *gui);
 void picture_place(struct gui *gui, struct display_place *place);
 void full_screen_input_take(struct gui *gui);
@@ -358,6 +361,7 @@ void jump_ask(struct gui *gui);
 #define ABOUT_TEXT_SIZE 512 /* About's text, with its NUL */
 void failure_tell(struct gui *gui, const char *name, const char *title, const char *reason);
 void failure_follow(struct gui *gui, const struct engine_status *status);
+void refusal_tell(struct gui *gui, const char *reason);
 void about_text(char *text, ULONG room);
 void about_show(struct gui *gui);
 void resume_ask(struct gui *gui, ULONG index, ULONG left_at);

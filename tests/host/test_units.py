@@ -8,7 +8,8 @@ as errors, and run.
 - film_time_test.c: a film's times as people read and type them;
 - film_name_test.c: a film's path or address as people see it, a password in it never shown;
 - subrip_test.c: the cues of SubRip files, good ones and those that people's files hold;
-- audio_ring_test.c: the ring of decoded sound between the engine and the audio task, and its film times."""
+- audio_ring_test.c: the ring of decoded sound between the engine and the audio task, and its film times;
+- display_refusal_test.c: why a full screen does not take the pictures, as the requester says it."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -32,6 +33,7 @@ PROGRAMS = {
     "film_name_test": ["player/gui/film_name.c", "parsers/text.c"],
     "subrip_test": ["parsers/subrip.c", "parsers/text.c"],
     "audio_ring_test": ["player/audio/audio_ring.c"],
+    "display_refusal_test": ["player/display/display_refusal.c"],
 }
 
 

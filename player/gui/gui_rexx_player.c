@@ -393,13 +393,18 @@ static void run_statistics(struct gui *gui, const char *argument, char *result)
  * run_fullscreen() - FULLSCREEN: move the picture to a screen of its own, or back.
  * @gui:      the front
  * @argument: unused
- * @result:   gets 1 when the picture is on the full screen now, else 0
+ * @result:   gets 1 when the picture is on the full screen now, else 0; after a 0 for a full screen refused, why, as
+ *            the requester says it, on one line
  */
 static void run_fullscreen(struct gui *gui, const char *argument, char *result)
 {
 	(void)argument;
 	full_screen_toggle(gui);
-	sprintf(result, "%d", gui->screen != NULL);
+	int length = sprintf(result, "%d", gui->screen != NULL);
+	if (gui->screen_refused[0] != 0)
+		sprintf(result + length, " %s", gui->screen_refused);
+	for (char *at = strchr(result, '\n'); at != NULL; at = strchr(at, '\n'))
+		*at = ' ';
 }
 
 /**

@@ -212,6 +212,8 @@ struct engine
 	struct VCStreamInfo video_shape;             /* the stream's shape as the decoder told it */
 	BOOL decoder_sized;                          /* the decoder knows the size to scale to */
 	struct display *display;                     /* where pictures go, NULL for nowhere */
+	struct display_refusal screen_refusal;       /* why the screen named last does not take the pictures; REFUSAL_NONE
+	                                                while it does, and for a window */
 	struct skip_ladder skip;                     /* what a decoder that is too slow leaves out (skip.h) */
 	enum skip_decode skip_applied;               /* the level of decoding the decoder was last told (VCA_Skip) */
 	BOOL jumping;                                /* a jump is under way (skip.h): packets leave the queue unsent up to the

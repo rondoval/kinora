@@ -98,7 +98,9 @@ static LONG handle_volume(struct engine *engine, struct engine_message *message)
  * @message: the command
  *
  * A film that stands still is started again from where it is first, so
- * that the new place gets a picture.
+ * that the new place gets a picture.  Why a screen is refused, now or once
+ * the decoder knows the picture's size, is kept for the front
+ * (engine_status()).
  *
  * Return: 0, ENGINE_ERR_VIDEO for a place pictures cannot be shown in.
  */
@@ -107,7 +109,8 @@ static LONG handle_place(struct engine *engine, struct engine_message *message)
 	if (engine->video_decoder != NULL && engine->state != ENGINE_PLAYING)
 		film_reseek(engine); /* before the decoder is told its new frames: it takes no flush between that and making them */
 	video_place(engine, message->with.place);
-	return engine->display == NULL ? ENGINE_ERR_VIDEO : 0;
+	BOOL refused = engine->display == NULL || engine->screen_refusal.reason != REFUSAL_NONE;
+	return refused ? ENGINE_ERR_VIDEO : 0;
 }
 
 /**
@@ -139,6 +142,7 @@ static LONG handle_status(struct engine *engine, struct engine_message *message)
 	    .frames_dropped = engine->frames_dropped,
 	    .audio_delay = engine->audio_delay,
 	    .subtitle_delay = engine->subtitle_delay,
+	    .screen_refusal = engine->screen_refusal,
 	};
 	ObtainSemaphore(&engine->queue_lock); /* the reader may write the station's name */
 	strcpy(message->with.status->name, open ? engine->station : "");

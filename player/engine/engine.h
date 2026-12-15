@@ -97,6 +97,8 @@ struct engine_status
 	char name[ENGINE_TEXT_SIZE];  /* a radio station's name, empty for none */
 	char title[ENGINE_TEXT_SIZE]; /* what plays now: a radio's title, or a file's own; empty for none */
 	ULONG title_count;            /* how often the title changed since the open */
+	struct display_refusal screen_refusal; /* why the full screen named last (engine_place()) does not take the pictures,
+	                                          now or since; REFUSAL_NONE while it does, and for a window */
 };
 
 #define STATISTICS_TEXT_SIZE 1024 /* the statistics as text, with its NUL */

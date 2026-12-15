@@ -17,6 +17,10 @@
  * still for a few seconds the strip goes and the picture has the whole
  * screen again.
  *
+ * A screen Picasso96 does not open, or one the engine refuses, now or once
+ * the decoder knows the picture's size, is left: the picture stays in the
+ * window, and a requester says why (display_refusal.h).
+ *
  * The pointer itself shows only while the film stands still, the strip up
  * or not.  While the film plays the picture heights flip, and VideoCore.card
  * moves the view at once but the pointer only at the next blank: a pointer
@@ -185,14 +189,15 @@ void full_screen_size(const struct gui *gui, ULONG *width, ULONG *height)
 
 /**
  * full_screen_open() - Open a screen in its mode (full_screen_mode()), as many pictures tall as the card's memory allows.
- * @gui: the front
+ * @gui:     the front
+ * @refusal: gets why, when no screen or window opened
  *
  * The screen is black, and a borderless window on it takes the keys and the
  * pointer's moves; the pointer shows on it while the film stands still.
  *
  * Return: TRUE, FALSE when no screen or window opened.
  */
-static BOOL full_screen_open(struct gui *gui)
+static BOOL full_screen_open(struct gui *gui, struct display_refusal *refusal)
 {
 	ULONG mode = full_screen_mode(gui);
 	ULONG depth = p96GetModeIDAttr(mode, P96IDA_DEPTH);
@@ -208,7 +213,10 @@ static BOOL full_screen_open(struct gui *gui)
 		                                P96SA_Title, (ULONG) "Kinora",
 		                                TAG_DONE);
 	if (gui->screen == NULL)
+	{
+		*refusal = (struct display_refusal){.reason = REFUSAL_NO_SCREEN};
 		return FALSE;
+	}
 	p96RectFill(&gui->screen->RastPort, 0, 0, (UWORD)(gui->screen->Width - 1), (UWORD)(gui->screen->Height - 1), 0);
 	gui->screen_window = OpenWindowTags(NULL,
 	                                    WA_CustomScreen, (ULONG)gui->screen,
@@ -224,9 +232,43 @@ static BOOL full_screen_open(struct gui *gui)
 	                                    WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS,
 	                                    TAG_DONE);
 	if (gui->screen_window == NULL)
+	{
+		*refusal = (struct display_refusal){.reason = REFUSAL_NO_MEMORY};
 		return FALSE;
+	}
 	pointer_set(gui, gui->screen_window);
 	return TRUE;
+}
+
+/**
+ * full_screen_leave() - Move the picture back into the window, and close the full screen.
+ * @gui: the front
+ *
+ * The engine is given the window before the screen closes.
+ */
+static void full_screen_leave(struct gui *gui)
+{
+	struct display_place place;
+	picture_box(gui, &place);
+	engine_place(gui->engine, &place);
+	full_screen_close(gui);
+}
+
+/**
+ * full_screen_refused() - Leave a full screen that does not take the pictures, and say why in a requester.
+ * @gui:     the front, its full screen's size set
+ * @refusal: why
+ *
+ * The reason is kept for ARexx FULLSCREEN (gui->screen_refused).
+ */
+static void full_screen_refused(struct gui *gui, const struct display_refusal *refusal)
+{
+	struct display_mode_size mode = {.width = gui->screen_width, .height = gui->screen_height,
+	                                 .depth = p96GetModeIDAttr(full_screen_mode(gui), P96IDA_DEPTH)};
+	full_screen_leave(gui);
+	display_refusal_write(refusal, &mode, gui->screen_refused, sizeof(gui->screen_refused));
+	if (gui->screen_refused[0] != 0)
+		refusal_tell(gui, gui->screen_refused);
 }
 
 /**
@@ -234,16 +276,41 @@ static BOOL full_screen_open(struct gui *gui)
  * @gui: the front
  *
  * The engine is given the new place before the old one closes.  A screen
- * the engine cannot write to is closed again and the picture stays in the window.
+ * that does not open, or that the engine refuses, is closed again: the
+ * picture stays in the window, and a requester says why.
  */
 void full_screen_toggle(struct gui *gui)
 {
-	if (gui->screen == NULL && full_screen_open(gui) && place_set(gui) == 0)
+	gui->screen_refused[0] = 0;
+	if (gui->screen != NULL)
+	{
+		full_screen_leave(gui);
 		return;
-	struct display_place place;
-	picture_box(gui, &place);
-	engine_place(gui->engine, &place);
-	full_screen_close(gui);
+	}
+	struct display_refusal refusal = {.reason = REFUSAL_NONE};
+	if (full_screen_open(gui, &refusal) && place_set(gui) == 0)
+		return;
+	if (refusal.reason == REFUSAL_NONE)
+	{
+		struct engine_status status;
+		engine_status(gui->engine, &status);
+		refusal = status.screen_refusal; /* the engine refused the screen */
+	}
+	full_screen_refused(gui, &refusal);
+}
+
+/**
+ * full_screen_follow() - Leave the full screen once the engine says it does not take the pictures, and say why.
+ * @gui:    the front
+ * @status: the engine's status, just asked
+ *
+ * The decoder can refuse a screen the engine took when it learns the
+ * picture's size: when a film opens, or when its picture changes shape.
+ */
+void full_screen_follow(struct gui *gui, const struct engine_status *status)
+{
+	if (gui->screen != NULL && status->screen_refusal.reason != REFUSAL_NONE)
+		full_screen_refused(gui, &status->screen_refusal);
 }
 
 /**

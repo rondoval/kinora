@@ -41,6 +41,11 @@
 - **A paused film stays where it stands** when a setting changes that shows it again (the sound
   unit or track, the subtitles' size or place, the settings window). It went back to the key
   frame before, and a stopped `.vob` or `.mpg` film moved on to the next.
+- **When the full screen cannot open, Kinora says why,** and the film plays on in the window:
+  Picasso96 had no screen of that mode (its screen memory, `videocore,mem` in `config.txt`, may
+  be too small), the decoder does not write that mode's size, rows or depth, or the VideoCore's
+  own memory (`gpu_mem`) is full. It used to fall back to the window without a word, and when the decoder
+  refused the screen the picture stopped. ARexx `FULLSCREEN` answers 0 and the reason.
 - **A film whose sound starts late, or stops for a while,** plays every picture; Kinora skipped
   ahead to where the sound went on. One whose sound track is empty no longer stands at its
   first picture.

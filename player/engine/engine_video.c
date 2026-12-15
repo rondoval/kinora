@@ -165,7 +165,9 @@ void video_close(struct engine *engine)
  * The pictures waiting are released first: the decoder gets new frames,
  * and what the subtitles wrote into the old ones is forgotten.  Without a
  * display the decoder goes on at the stream's own size and its pictures are
- * passed over.
+ * passed over.  A screen the decoder does not take is the front's to leave
+ * (engine->screen_refusal); its pictures are passed over meanwhile, and they
+ * come again in the window.  A window it does not take stops the video.
  */
 void video_attach(struct engine *engine)
 {
@@ -173,9 +175,9 @@ void video_attach(struct engine *engine)
 		return;
 	pictures_release(engine);
 	engine->decoder_sized = display_attach(engine->display, engine->video_decoder, engine->video_stream.Codec,
-	                                       &engine->video_shape, &engine->aspect);
+	                                       &engine->video_shape, &engine->aspect, &engine->screen_refusal);
 	subtitles_frames_new(engine->subtitles);
-	if (!engine->decoder_sized)
+	if (!engine->decoder_sized && engine->screen_refusal.reason == REFUSAL_NONE)
 		video_fail(engine, 0);
 }
 
@@ -183,14 +185,17 @@ void video_attach(struct engine *engine)
  * video_place() - Show the pictures in another place.
  * @engine: the engine
  * @place:  the place, NULL for nowhere
+ *
+ * Why the place before was refused is forgotten.
  */
 void video_place(struct engine *engine, const struct display_place *place)
 {
+	engine->screen_refusal = (struct display_refusal){.reason = REFUSAL_NONE};
 	if (engine->video_decoder != NULL)
 		pictures_release(engine);
 	display_detach(engine->display);
 	display_close(engine->display);
-	engine->display = display_open(place, FindTask(NULL), 1UL << engine->video_signal);
+	engine->display = display_open(place, FindTask(NULL), 1UL << engine->video_signal, &engine->screen_refusal);
 	engine->decoder_sized = FALSE;
 	video_calm(engine);
 	if (engine->video_decoder != NULL && engine->video_shape.Crop.Width != 0)

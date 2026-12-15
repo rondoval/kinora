@@ -70,15 +70,16 @@ struct display
 
 RGBFTYPE format_to_p96(ULONG format);
 
+BOOL display_refuse(struct display_refusal *refusal, enum display_refusal_reason reason, LONG detail);
 BOOL shape_fit(const struct display *display, ULONG box_width, ULONG box_height, struct VCRect *picture);
 
 BOOL window_attach(struct display *display);
 void window_show(struct display *display, struct VCFrame *frame);
 void window_clear(struct display *display);
 
-BOOL screen_open(struct display *display);
+BOOL screen_open(struct display *display, struct display_refusal *refusal);
 void screen_close(struct display *display);
-BOOL screen_attach(struct display *display);
+BOOL screen_attach(struct display *display, struct display_refusal *refusal);
 void screen_detach(struct display *display);
 void screen_show(struct display *display, struct VCFrame *frame);
 VCTime screen_poll(struct display *display);

@@ -96,6 +96,16 @@ and DVDs) is shown combed.
 Sound with more than two channels is mixed down to stereo unless the AHI unit's mode is a 7.1
 one. Files over 2 GiB play from file systems that can seek that far; PFS3 cannot.
 
+Transport and programme streams (`.ts`, `.m2ts`, `.mpg`, `.mpeg`, `.vob`) have no index of
+their key frames, the pictures a film can start from, so a jump in them looks for one up to
+16 s back. TV recordings and DVDs have one every second or two; in a film whose key frames are
+further apart, the sound starts at the time asked for and the picture only at the next key
+frame.
+
+In a live stream, another audio track, or the sound turned off and on again, starts where
+Kinora has read the stream to, a few seconds ahead of the picture: until the picture gets
+there, the film plays on in silence.
+
 ## Using it
 
 Start Kinora from its icon, or from a shell with films to play: `Kinora film.mkv other.mp4`.
@@ -205,13 +215,14 @@ add `PACKETS 500` for the first 500 packets. Ctrl-C stops it and prints what cam
 ## Driving it from other programs
 
 Kinora's ARexx port is `KINORA`. Its commands: `PLAY`, `PAUSE`, `STOP`, `SEEK <ms>`,
-`CLOSE`, `ADD <file>`, `NEXT`, `PREVIOUS`, `FULLSCREEN`, `SIZE <width> <height>`,
+`CLOSE`, `ADD <file>`, `NEXT`, `PREVIOUS`, `SIZE <width> <height>`,
 `FONT <file>`, `SUBTITLES <file>`, `STATUS`, `STATISTICS`, `TRACKS`, `AUDIO`, `SUBTITLE`,
 `UNIT`, `VOLUME`, `ASPECT`, `DELAY`, `CHAPTERS`, `QUIT`, and:
 
 | Command | Does |
 |---|---|
 | `OPEN <film>` | plays a film, a file or an `http://` or `https://` address, in place of the playlist, from its start (it never asks whether to go on where the film was left); a playlist's films, a file's or an address's, in its place, the first of them playing; answers once the film is open: 0, or a negative number and why the film did not open, as the requester says it; return code 5 when another film was opened meanwhile |
+| `FULLSCREEN` | goes full screen, or back to the window; answers 1 on the full screen, 0 in the window, and after 0 why the full screen was refused, as the requester says it |
 | `PLAYLIST [SHOW\|HIDE\|CLEAR\|REMOVE n\|UP n\|DOWN n]` | lists the films, the one playing marked `*`, a tab and its name after a film its playlist names; shows or hides the playlist window, or changes the list first (n counts from 1) |
 | `RECENT [n]` | lists the recent films, newest first, a tab and its name after a film its playlist named; with a number, plays that one |
 | `TITLE` | a radio's station and the title playing, as the window's title shows them: three lines, how often the title changed, the station, the title |

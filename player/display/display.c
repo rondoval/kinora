@@ -13,21 +13,41 @@
 #define START_STEP 4u /* the picture's left edge: on a whole long word of the frame in every pixel format, as VCA_DestRect wants */
 
 /**
+ * display_refuse() - Note why a screen does not take the pictures.
+ * @refusal: gets it
+ * @reason:  why
+ * @detail:  what the reason says of the screen (display_refusal.h), else 0
+ *
+ * Return: FALSE, for the caller to return.
+ */
+BOOL display_refuse(struct display_refusal *refusal, enum display_refusal_reason reason, LONG detail)
+{
+	*refusal = (struct display_refusal){.reason = reason, .detail = detail};
+	return FALSE;
+}
+
+/**
  * display_open() - Take a place into use.
- * @place:  the place; NULL, or one with neither a window nor a screen, is nowhere
- * @task:   the engine's task
- * @signal: what to signal it with when a picture has reached the screen
+ * @place:   the place; NULL, or one with neither a window nor a screen, is nowhere
+ * @task:    the engine's task
+ * @signal:  what to signal it with when a picture has reached the screen
+ * @refusal: gets why a screen is refused; left as it is otherwise
  *
  * Return: the display, NULL for nowhere, without memory, or for a screen whose bitmap the decoder cannot write or
  * whose flipper did not start.
  */
-struct display *display_open(const struct display_place *place, struct Task *task, ULONG signal)
+struct display *display_open(const struct display_place *place, struct Task *task, ULONG signal,
+                             struct display_refusal *refusal)
 {
 	if (place == NULL || (place->window == NULL && place->screen == NULL))
 		return NULL;
 	struct display *display = AllocVec(sizeof(*display), MEMF_PUBLIC | MEMF_CLEAR);
 	if (display == NULL)
+	{
+		if (place->screen != NULL)
+			display_refuse(refusal, REFUSAL_NO_MEMORY, 0);
 		return NULL;
+	}
 	display->place = *place;
 	display->task = task;
 	display->signal = signal;
@@ -35,7 +55,7 @@ struct display *display_open(const struct display_place *place, struct Task *tas
 	display->part_leaving = NO_PART;
 	display->part_cooling = NO_PART;
 	display->flip_to = NO_PART;
-	if (place->screen != NULL && !screen_open(display))
+	if (place->screen != NULL && !screen_open(display, refusal))
 	{
 		display_close(display);
 		return NULL;
@@ -147,13 +167,14 @@ BOOL shape_fit(const struct display *display, ULONG box_width, ULONG box_height,
  * @stream:  its stream's shape
  * @aspect:  the shape to show the picture in, width to height; Num 0 for the stream's own, DISPLAY_ASPECT_FILL to
  *           stretch it over the whole place
+ * @refusal: gets why a screen is refused; left as it is otherwise
  *
  * The decoder's output frames are replaced: pictures it gave before are gone.
  *
  * Return: TRUE, FALSE when there is no display, the place is too small or the decoder refused.
  */
 BOOL display_attach(struct display *display, struct VCSession *session, ULONG codec, const struct VCStreamInfo *stream,
-                    const struct VCRational *aspect)
+                    const struct VCRational *aspect, struct display_refusal *refusal)
 {
 	if (display == NULL)
 		return FALSE;
@@ -162,7 +183,13 @@ BOOL display_attach(struct display *display, struct VCSession *session, ULONG co
 	display->bars_black_count = 0; /* the decoder's frames are made anew */
 	display->format = display_choose_format(display, codec);
 	shape_set(display, stream, aspect);
-	BOOL attached = display->format != VCF_Unknown && (display->place.screen != NULL ? screen_attach(display) : window_attach(display));
+	BOOL attached;
+	if (display->place.screen == NULL)
+		attached = display->format != VCF_Unknown && window_attach(display);
+	else if (display->format == VCF_Unknown)
+		attached = display_refuse(refusal, REFUSAL_FORMAT, 0);
+	else
+		attached = screen_attach(display, refusal);
 	if (!attached)
 		display->session = NULL;
 	return attached;

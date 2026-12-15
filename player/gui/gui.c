@@ -61,6 +61,7 @@ void film_follow(struct gui *gui)
 	if (film_advance(gui, &status))
 		return; /* the next pass shows the film that comes */
 	failure_follow(gui, &status);
+	full_screen_follow(gui, &status);
 	window_title_follow(gui, &status);
 	BOOL playing = status.state == ENGINE_PLAYING;
 	if (playing != gui->film_playing)

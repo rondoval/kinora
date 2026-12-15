@@ -991,8 +991,22 @@ the 68k touches no pixel.
   among them, so a film read from a share reads slower in full screen (130 ms for a read at
   worst, 25 in the window). Picasso96 gives no time of the blank to sleep until:
   `WaitBOVP()` does not follow the card's refresh, and the gap between two flips is two of
-  them. A flipper that does not start refuses the full screen, and the picture stays in the
-  window: the engine scrolling for itself would wait in the scroll.
+  them. A flipper that does not start refuses the full screen: the engine scrolling for itself
+  would wait in the scroll.
+- **A refused full screen** leaves the picture in the window and says why in a requester
+  (`display_refusal.h` names each reason, `display_refusal.c` words it): Picasso96 opened no
+  screen of the mode, the Amiga ran out of memory, the bitmap is outside Picasso96's screen
+  memory, is not long-aligned or has rows that are not whole groups of 32 pixels (the converter
+  writes such groups), the flipper did not start, no decoder of the film writes the screen's
+  pixel format, the decoder does not write pictures of the screen's size, rows and format, it
+  did not take the parts, or the VideoCore's own memory had no room for them; any other error of
+  the decoder's is told by its number. The two memories are named by what sets them: Picasso96's
+  screen memory by `videocore,mem` in `config.txt`, the VideoCore's own by `gpu_mem`. The screen
+  is opened by the front and checked by the display in two steps: what the front's own step
+  finds it tells at once; what the engine finds while it attaches the decoder on its own task
+  comes back in the engine's status, and the front, which polls it every tick, leaves the screen
+  and tells it then. A refusal does not stop the film's video: the decoder carries on into the
+  window. ARexx `FULLSCREEN` answers 0 and the same sentence on one line.
 - **The controls over the picture.** A moving pointer brings a strip of controls up along the
   screen's foot: an Intuition window at the foot of the first part, since Intuition knows
   nothing of the parts below. The picture stands in the rows above the strip, in every part.
