@@ -250,15 +250,22 @@ How Kinora is built and tested, and why, is in [docs/architecture.md](docs/archi
 ## Licences
 
 Kinora, `audiocodec.library` and `FilmInfo` are under the Mozilla Public
-License 2.0 ([LICENSE](LICENSE)). `demuxer.library`, `audiocodec/ffmpegaudio.codec` and
+License 2.0 ([LICENSE](LICENSE)). `audiocodec/ffmpegaudio.codec` and
 `videocodec/ffmpegvideo.codec` contain FFmpeg and are under the GNU Lesser General Public
-License, version 2.1 or later ([LICENSE.LGPL-2.1](LICENSE.LGPL-2.1)). FFmpeg is built without
-its GPL and non-free parts, from the unmodified `external/ffmpeg` submodule and the changes in
-`patches/`, with the profiles in `profiles/`.
+License, version 2.1 or later ([LICENSE.LGPL-2.1](LICENSE.LGPL-2.1)). `demuxer.library`
+contains FFmpeg too and is under the GNU Lesser General Public License, version 3 or later
+([LICENSE.LGPL-3](LICENSE.LGPL-3), additions to the GNU General Public License, version 3,
+[LICENSE.GPL-3](LICENSE.GPL-3)): it also holds code under the Apache License 2.0, which
+version 3 admits and version 2.1 does not. Its FFmpeg and our code in it are version 2.1 or
+later, as in the other two. FFmpeg is built without its GPL and non-free parts, from the
+unmodified `external/ffmpeg` submodule and the changes in `patches/`, with the profiles in
+`profiles/`.
 
 `demuxer.library` contains libcurl ([external/curl](https://curl.se)), under the curl licence,
 an MIT-style one ([external/curl/COPYING](external/curl/COPYING)), and calls AmiSSL, which it
-opens at run time.
+opens at run time. The stubs through which it calls AmiSSL, and what AmiSSL's and OpenSSL's
+headers put into it, come from the AmiSSL developer kit, under the Apache License 2.0
+([dist/licenses/AmiSSL.txt](dist/licenses/AmiSSL.txt), with their notices).
 
 `Kinora` contains FreeType, used under the FreeType License: portions of this software are
 copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved. The font

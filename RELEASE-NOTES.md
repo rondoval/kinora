@@ -88,6 +88,10 @@
 - **The video libraries come in their new versions:** `videocodec.library` 0.8 and
   `rpivid.codec` 0.7, which now say what they decode at 8 and at 10 bits, so Kinora picks an
   HLS picture size the Pi can decode.
+- **`demuxer.library` is under the GNU LGPL version 3 or later,** no longer 2.1 or later: for
+  films over the network it holds a little code from AmiSSL, under the Apache License 2.0,
+  which version 3 admits. The other libraries keep their licences. The archive's `Licenses`
+  drawer has the new texts and AmiSSL's notices.
 
 
 # Release notes - Kinora 0.2

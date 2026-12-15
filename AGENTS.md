@@ -72,9 +72,13 @@ holds the rules only: no history, no how-it-works.
 
 1. **Licences by binary.** `Kinora`, `audiocodec.library` and the tools are MPL-2.0.
    `demuxer.library`, `audiocodec/ffmpegaudio.codec` and `videocodec/ffmpegvideo.codec` contain
-   FFmpeg and are LGPL-2.1-or-later, our code in them included, and so is patch 0003. FFmpeg is configured without its GPL,
-   version 3 and non-free parts; `scripts/build-ffmpeg.sh` stops if FFmpeg's configure says
-   anything else. `Kinora` links FreeType (`external/freetype`) under the FreeType License,
+   FFmpeg; their sources are LGPL-2.1-or-later, our code in them included, and so is patch 0003.
+   `demuxer.library` as a whole is LGPL-3.0-or-later: it links AmiSSL's call stubs and compiles
+   its and OpenSSL's headers, which are Apache-2.0, and only the LGPL's version 3 admits that
+   (`dist/licenses/AmiSSL.txt` carries their notices). A binary that comes to link AmiSSL, or
+   any other Apache-2.0 code, goes to version 3 the same way. FFmpeg itself is configured without
+   its GPL, version 3 and non-free parts; `scripts/build-ffmpeg.sh` stops if FFmpeg's configure
+   says anything else. `Kinora` links FreeType (`external/freetype`) under the FreeType License,
    not its GPL choice: the credit line in `README.md` is what that licence asks for.
 2. **The demuxer, the audio decoders and the video decoders never share a binary.** Each
    has its own FFmpeg configuration. None includes another's headers beyond the codec

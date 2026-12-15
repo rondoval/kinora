@@ -284,15 +284,23 @@ LICENCES
 Kinora, audiocodec.library and FilmInfo are under the Mozilla Public License
 2.0 (Licenses/MPL-2.0).
 
-demuxer.library, audiocodec/ffmpegaudio.codec and videocodec/ffmpegvideo.codec
-contain FFmpeg and are under the GNU Lesser General Public License, version
-2.1 or later (Licenses/LGPL-2.1). FFmpeg is release n9.0.2 from
-https://ffmpeg.org, built without its GPL and non-free parts and with the
-five changes in Licenses/ffmpeg/, by the script there with the headers it
-forces in. demuxer.library also contains libcurl (https://curl.se), under
-the curl licence (Licenses/curl), and calls AmiSSL, which it opens when a
-film over the network does. The source of the three libraries' own code, and the profiles
-their builds use, are in Kinora's source repository.
+audiocodec/ffmpegaudio.codec and videocodec/ffmpegvideo.codec contain FFmpeg
+and are under the GNU Lesser General Public License, version 2.1 or later
+(Licenses/LGPL-2.1). demuxer.library contains FFmpeg too and is under the
+GNU Lesser General Public License, version 3 or later (Licenses/LGPL-3,
+additions to the GNU General Public License, version 3, Licenses/GPL-3): it
+also holds code under the Apache License 2.0, which version 3 admits and
+version 2.1 does not. FFmpeg is release n9.0.2 from https://ffmpeg.org,
+built without its GPL and non-free parts and with the changes in
+Licenses/ffmpeg/, by the script there with the headers it forces in.
+
+demuxer.library also contains libcurl (https://curl.se), under the curl
+licence (Licenses/curl), and calls AmiSSL, which it opens when a film over
+the network does. The stubs through which it calls AmiSSL, and what
+AmiSSL's and OpenSSL's headers put into it, come from the AmiSSL developer
+kit, under the Apache License 2.0 (Licenses/AmiSSL, with their notices).
+The source of the three libraries' own code, and the profiles their builds
+use, are in Kinora's source repository.
 
 Kinora contains FreeType, used under the FreeType License
 (Licenses/FreeType-FTL): portions of this software are copyright (c) 2026 The

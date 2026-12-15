@@ -151,6 +151,11 @@ add_custom_target(package
             "${PACKAGE_STAGE}/"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${PACKAGE_STAGE}/Licenses/MPL-2.0"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.LGPL-2.1" "${PACKAGE_STAGE}/Licenses/LGPL-2.1"
+    # demuxer.library: LGPL-3.0-or-later as a whole, for the AmiSSL code (Apache-2.0) in it; the LGPL's version 3
+    # is written as additions to the GPL's, so both go along, and AmiSSL's notices with the Apache licence
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.LGPL-3" "${PACKAGE_STAGE}/Licenses/LGPL-3"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.GPL-3" "${PACKAGE_STAGE}/Licenses/GPL-3"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/AmiSSL.txt" "${PACKAGE_STAGE}/Licenses/AmiSSL"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/external/freetype/docs/FTL.TXT"
             "${PACKAGE_STAGE}/Licenses/FreeType-FTL"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/fonts/DejaVuSans.license.txt"

@@ -1,5 +1,7 @@
 # demuxer.library (LIBS:): a container file's streams and packets, FFmpeg's libavformat
-# behind our own API (docs/architecture.md section 4).  LGPL-2.1-or-later, as the FFmpeg in it.
+# behind our own API (docs/architecture.md section 4).  Its sources are LGPL-2.1-or-later, as the
+# FFmpeg in it; the library as a whole is LGPL-3.0-or-later, for the AmiSSL code (Apache-2.0) it
+# links (README.md, Licences).
 
 emu68_sfd_headers(demuxer_sfd_headers ALL
     OUTPUT_DIR ${CMAKE_BINARY_DIR}/generated/include
