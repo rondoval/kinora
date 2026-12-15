@@ -127,14 +127,15 @@ static void pictures_take(struct session *session)
  * What the session may skip is set in the decoder first, read without the session's lock:
  * a ULONG is read whole, and a change taken a picture early or late makes no difference.  A
  * picture FFmpeg cannot decode is counted (it conceals and goes on); the process is the
- * count's only writer.  session->picture is empty afterwards.
+ * count's only writer.  One whose wait for a frame a flush or a close ended is not
+ * (AVERROR_EXIT, frames_get_buffer()).  session->picture is empty afterwards.
  */
 static void picture_send(struct session *session, BOOL drain)
 {
 	session->decoder->skip_frame = skip_discard(session->skip);
 	int code = avcodec_send_packet(session->decoder, drain ? NULL : session->picture);
 	av_packet_unref(session->picture);
-	if (code != 0)
+	if (code != 0 && code != AVERROR_EXIT)
 		session->counts.damaged++;
 	pictures_take(session);
 }

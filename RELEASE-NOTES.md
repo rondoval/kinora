@@ -35,6 +35,9 @@
   back. The cursor keys still step to a key frame, and their picture comes back at once. A move
   in a `.ts`, `.vob` or `.mpg` file used to land a little late and lost the film's first
   moments; one to the beginning now shows the first picture.
+- **A move in a film the 68k decodes** (MPEG-1, MPEG-2, Xvid, DivX and the like) no longer
+  stops its picture for good while the sound plays on. It came when the decoder was waiting for
+  room for its next picture, as it does while the film stands still.
 - **A paused film stays where it stands** when a setting changes that shows it again (the sound
   unit or track, the subtitles' size or place, the settings window). It went back to the key
   frame before, and a stopped `.vob` or `.mpg` film moved on to the next.

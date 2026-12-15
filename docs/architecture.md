@@ -1494,7 +1494,11 @@ flowchart LR
   the picture as its crop, which the chain passes on as the converter's source rectangle. 8
   frames unless asked (4 to 32): FFmpeg holds two or three as references, the converter one
   or two, the rest let the decoder run ahead. A frame is free again when FFmpeg and the client
-  have both let go of it; with none free, the process waits for one. A new size makes a new set
+  have both let go of it; with none free, the process waits for one. A flush or a close ends
+  the wait, and the picture asked for fails with `AVERROR_EXIT`: the decoders pass
+  `get_buffer2`'s error on as their own, and FFmpeg aborts on a decoder that answers
+  `AVERROR(EAGAIN)`, which took the film's picture with it when a move came while the decoder
+  waited (a film standing still, its frames all held). A new size makes a new set
   (`VCEV_StreamInfo` again, `VCB_OutputFrame()` lists the new one), and the old set goes when
   its last frame is free.
 - **Colour.** From the stream (its matrix and range as FFmpeg read them, and for a stream that

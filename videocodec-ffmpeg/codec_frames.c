@@ -333,8 +333,13 @@ static int frame_attach(AVFrame *request, struct frame *frame)
  * @request: what FFmpeg asks for, its coded size and format set
  * @flags:   AV_GET_BUFFER_FLAG_*
  *
+ * A wait for an unused frame that a close or a flush ended gives AVERROR_EXIT, never
+ * AVERROR(EAGAIN): the decoders pass get_buffer2's error on as their own, and FFmpeg's
+ * decode.c aborts on a decoder that answers EAGAIN, which failed the session as a damaged
+ * stream when a move came while the decoder waited for a frame.
+ *
  * Return: 0, or an AVERROR: the picture is refused, there is no memory, or the wait for an
- * unused frame was ended.
+ * unused frame was ended (AVERROR_EXIT).
  */
 int frames_get_buffer(AVCodecContext *decoder, AVFrame *request, int flags)
 {
@@ -350,7 +355,7 @@ int frames_get_buffer(AVCodecContext *decoder, AVFrame *request, int flags)
 		session_fail(session, refused != 0 ? refused : VCERR_NOMEM);
 	ReleaseSemaphore(&session->lock);
 	if (frame == NULL)
-		return set == NULL ? AVERROR(ENOMEM) : AVERROR(EAGAIN);
+		return set == NULL ? AVERROR(ENOMEM) : AVERROR_EXIT;
 	int code = frame_attach(request, frame);
 	if (code != 0)
 	{
