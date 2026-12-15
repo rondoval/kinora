@@ -3,11 +3,9 @@
  * gui_wb.c - the Workbench's part: icons dropped on the player's window
  * become the playlist, those dropped on the playlist window join it.
  */
-#include <string.h>
 #include <workbench/workbench.h>
 #include <workbench/startup.h>
 #include <proto/exec.h>
-#include <proto/dos.h>
 #include <proto/wb.h>
 
 #include "gui_private.h"
@@ -86,13 +84,7 @@ void drop_take(struct gui *gui)
 		BOOL replace = message->am_ID == DROP_PLAYER && message->am_NumArgs > 0;
 		if (replace)
 			playlist_clear(&gui->playlist);
-		for (LONG i = 0; i < message->am_NumArgs; i++)
-		{
-			char path[PATH_SIZE];
-			const struct WBArg *dropped = &message->am_ArgList[i];
-			if (NameFromLock(dropped->wa_Lock, (STRPTR)path, sizeof(path)) && AddPart((STRPTR)path, (CONST_STRPTR)dropped->wa_Name, sizeof(path)))
-				playlist_add(&gui->playlist, (CONST_STRPTR)path);
-		}
+		films_add(gui, message->am_ArgList, message->am_NumArgs, (CONST_STRPTR) "");
 		ReplyMsg(&message->am_Message);
 		if (replace)
 			film_play(gui, 0);

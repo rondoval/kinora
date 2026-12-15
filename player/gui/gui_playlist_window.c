@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * gui_list.c - the playlist window: the films in a list, the open one
+ * gui_playlist_window.c - the playlist window: the films in a list, the open one
  * marked, and buttons to add, remove, move and clear them.
  *
  * The window follows the playlist by its count of changes: whatever changed
@@ -18,7 +18,6 @@
 #include <gadgets/space.h>
 #include <clib/alib_protos.h>
 #include <proto/exec.h>
-#include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/window.h>
 #include <proto/layout.h>
@@ -32,11 +31,6 @@
 #define LIST_HEIGHT 280
 #define LIST_COLUMNS 3u    /* the mark, the film's name, its drawer */
 #define MARK_OPEN "\273"   /* the open film's mark: a right guillemet in Latin-1 */
-#define RAWKEY_RETURN 0x44
-#define RAWKEY_ESCAPE 0x45
-#define RAWKEY_DELETE 0x46
-
-struct Library *ListBrowserBase;
 
 /* The list's columns, by weight: the mark, the name, the drawer */
 static struct ColumnInfo columns[] = {
@@ -55,14 +49,14 @@ static struct ColumnInfo columns[] = {
  */
 static struct Node *line_make(const struct playlist *playlist, ULONG index)
 {
-	char drawer[PATH_SIZE];
-	strncpy(drawer, playlist->films[index], sizeof(drawer) - 1);
-	drawer[sizeof(drawer) - 1] = 0;
-	*PathPart((CONST_STRPTR)drawer) = 0;
+	const struct playlist_film *film = &playlist->films[index];
+	char label[FILM_NAME_SIZE], drawer[FILM_NAME_SIZE];
+	film_label(film->name, film->title, label, sizeof(label));
+	film_drawer(film->name, drawer, sizeof(drawer));
 	BOOL open = index == playlist->current && !playlist->open_gone;
 	return AllocListBrowserNode(LIST_COLUMNS,
 	                            LBNA_Column, 0, LBNCA_Text, (ULONG)(open ? MARK_OPEN : ""),
-	                            LBNA_Column, 1, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)playlist_name(playlist, index),
+	                            LBNA_Column, 1, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)label,
 	                            LBNA_Column, 2, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)drawer,
 	                            TAG_DONE);
 }
@@ -130,13 +124,8 @@ static Object *root_make(struct playlist_window *list)
 	gadgets[LIST_UP] = button_make(LIST_UP, (CONST_STRPTR) "Up");
 	gadgets[LIST_DOWN] = button_make(LIST_DOWN, (CONST_STRPTR) "Down");
 	gadgets[LIST_CLEAR] = button_make(LIST_CLEAR, (CONST_STRPTR) "Clear");
-	for (ULONG id = LIST_FILMS; id < LIST_COUNT; id++)
-		if (gadgets[id] == NULL)
-		{
-			for (ULONG made = LIST_FILMS; made < LIST_COUNT; made++)
-				DisposeObject((Object *)gadgets[made]); /* NULL is passed over */
-			return NULL;
-		}
+	if (!gadgets_made(gadgets, LIST_FILMS, LIST_COUNT))
+		return NULL;
 	Object *row = NewObject(LAYOUT_GetClass(), NULL, LAYOUT_Orientation, LAYOUT_ORIENT_HORIZ,
 	                        LAYOUT_AddChild, (ULONG)gadgets[LIST_ADD], CHILD_WeightedWidth, 0,
 	                        LAYOUT_AddChild, (ULONG)gadgets[LIST_REMOVE], CHILD_WeightedWidth, 0,
@@ -193,8 +182,7 @@ void playlist_window_open(struct gui *gui)
 	struct playlist_window *list = &gui->playlist_window;
 	if (list->window != NULL)
 	{
-		WindowToFront(list->window);
-		ActivateWindow(list->window);
+		window_raise(list->window);
 		return;
 	}
 	list->selected = gui->playlist.count > 0 && !gui->playlist.open_gone ? (LONG)gui->playlist.current : -1;

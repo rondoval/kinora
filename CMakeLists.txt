@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(kinora VERSION 0.2 LANGUAGES C ASM) # ASM: emu68-common's memory functions, in every FFmpeg binary (ffmpeg/)
+project(kinora VERSION 0.3 LANGUAGES C ASM) # ASM: emu68-common's memory functions, in every FFmpeg binary (ffmpeg/)
 # The one version of the repository: every binary reports it. Bump it here only.
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
@@ -24,13 +24,15 @@ add_compile_definitions(
 # emu68-common (external/emu68-common): the SFD generator, debug output, the test harness.
 # scripts/docker-build.sh builds it first and passes its prefix.
 find_package(Emu68Common 2.3 CONFIG REQUIRED)
+# Python runs scripts/romtag-version.py after each libnix library's link (ffmpeg/CMakeLists.txt).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The video libraries, repositories of their own that Kinora builds and ships:
 # external/videocodec-library (videocodec.library, videocore.codec, vcjpeg.datatype, VCInfo,
 # VCGrab) and external/rpivid-codec (rpivid.codec).  scripts/docker-build.sh builds them after
 # emu68-common, into a prefix of their own: videocodec.h comes from their package, and what
 # they install goes into Kinora's install tree and archive (below).
-find_package(VideoCodec 0.7 CONFIG REQUIRED)
+find_package(VideoCodec 0.8 CONFIG REQUIRED) # 0.8: the rows' bit depth (VCCodecInfo.BitDepth), the HLS variant's choice
 get_filename_component(KINORA_VIDEO_PREFIX "${VideoCodec_DIR}/../../.." ABSOLUTE)
 set(KINORA_VIDEOCODEC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/videocodec-library" CACHE PATH
     "videocodec-library's sources, for the licences the package takes from them")
@@ -149,10 +151,17 @@ add_custom_target(package
             "${PACKAGE_STAGE}/"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${PACKAGE_STAGE}/Licenses/MPL-2.0"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.LGPL-2.1" "${PACKAGE_STAGE}/Licenses/LGPL-2.1"
+    # demuxer.library: LGPL-3.0-or-later as a whole, for the AmiSSL code (Apache-2.0) in it; the LGPL's version 3
+    # is written as additions to the GPL's, so both go along, and AmiSSL's notices with the Apache licence
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.LGPL-3" "${PACKAGE_STAGE}/Licenses/LGPL-3"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.GPL-3" "${PACKAGE_STAGE}/Licenses/GPL-3"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/AmiSSL.txt" "${PACKAGE_STAGE}/Licenses/AmiSSL"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/external/freetype/docs/FTL.TXT"
             "${PACKAGE_STAGE}/Licenses/FreeType-FTL"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/fonts/DejaVuSans.license.txt"
             "${PACKAGE_STAGE}/Licenses/DejaVuSans"
+    # libcurl in demuxer.library: its notice goes with every copy
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/external/curl/COPYING" "${PACKAGE_STAGE}/Licenses/curl"
     # the video libraries: videocodec-library's (BSD-3-Clause), VCGrab's Matroska writer's
     # (mkv-writer, BSD-3-Clause), rpivid.codec's (GPL-2.0, a binary of its own) with its notices
     COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_VIDEOCODEC_SOURCE_DIR}/LICENSE" "${PACKAGE_STAGE}/Licenses/videocodec-library"

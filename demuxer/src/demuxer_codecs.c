@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 /*
- * demuxer_codecs.c - FFmpeg's codec numbers and colour description as the
- * public headers' own: VCC_* (libraries/videocodec.h), ACC_*
- * (libraries/audiocodec.h), DMXS_* and VCCS_*.
+ * demuxer_codecs.c - FFmpeg's numbers for codecs and colours, and its times, as the public
+ * headers' own: VCC_*, VCCS_* and VCTime (libraries/videocodec.h), ACC_* and ACPCM_*
+ * (libraries/audiocodec.h), DMXK_* and DMXS_* (libraries/demuxer.h).
  */
 #include "demuxer_private.h"
+#include "array_count.h"
 
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
-#define RECORD_VERSION 1 /* the first byte of an avcC or hvcC record: the file holds length-prefixed NAL units */
+_Static_assert(AV_TIME_BASE == MICROSECONDS_PER_SECOND, "AV_TIME_BASE_Q is VCTime's unit");
 
 /* An FFmpeg codec and the number this library gives it */
 struct codec_name
@@ -174,27 +174,13 @@ ULONG codec_color_space(const AVCodecParameters *parameters)
 }
 
 /**
- * codec_filter() - The bitstream filter that makes a stream's packets what the decoders take.
- * @parameters: the stream's
+ * time_of() - One of FFmpeg's timestamps as a VCTime.
+ * @value: the timestamp, AV_NOPTS_VALUE for none
+ * @base:  its time base
  *
- * H.264 and H.265 held as length-prefixed NAL units (an avcC or hvcC record) become an
- * Annex-B byte stream.  MPEG-4 Part 2 has its packed B-pictures (DivX's and Xvid's way in
- * AVI and in Matroska's VfW mode: a P- and a B-picture in one packet, a placeholder in the
- * next) put each in a packet of its own, so that every packet is one picture, the B-picture
- * with the placeholder's time (demuxer_order.c puts the pair's times in order); a stream
- * without them passes as it is.
- *
- * Return: its name; NULL for a stream that needs none.
+ * Return: microseconds, VC_TIME_UNKNOWN for none.
  */
-const char *codec_filter(const AVCodecParameters *parameters)
+VCTime time_of(int64_t value, AVRational base)
 {
-	if (parameters->codec_id == AV_CODEC_ID_MPEG4)
-		return "mpeg4_unpack_bframes";
-	if (parameters->extradata_size == 0 || parameters->extradata[0] != RECORD_VERSION)
-		return NULL;
-	if (parameters->codec_id == AV_CODEC_ID_H264)
-		return "h264_mp4toannexb";
-	if (parameters->codec_id == AV_CODEC_ID_HEVC)
-		return "hevc_mp4toannexb";
-	return NULL;
+	return value != AV_NOPTS_VALUE ? av_rescale_q(value, base, AV_TIME_BASE_Q) : VC_TIME_UNKNOWN;
 }

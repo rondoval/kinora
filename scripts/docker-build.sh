@@ -19,7 +19,10 @@
 #                          (KINORA_PGO, KINORA_TRACE) last one build: each configure
 #                          puts them back to USE and OFF before these args, which
 #                          override them, so CMake's cache keeps no profile-generating
-#                          or tracing build for the next one
+#                          or tracing build for the next one.  The debug sink does the
+#                          same: every configure sets EMU68_DEBUG_BACKEND=off, as a
+#                          release ships; -DEMU68_DEBUG_BACKEND=pistorm here makes a
+#                          debug build (emu68-common's own default is pistorm)
 #   KINORA_BUILD_STAMP     A local build's mark in every $VER (build.sh sets it); empty
 #                          for a release.  Kinora takes it as KINORA_BUILD_STAMP,
 #                          emu68-common and the video libraries as EMU68_BUILD_STAMP
@@ -75,6 +78,7 @@ if [ -z "${KINORA_EMU68_MOUNTED:-}" ]; then
 		-DCMAKE_TOOLCHAIN_FILE=/work/cmake/toolchain.cmake \
 		-DCMAKE_INSTALL_PREFIX="$EP" \
 		-DEMU68_BUILD_STAMP="${KINORA_BUILD_STAMP:-}" \
+		-DEMU68_DEBUG_BACKEND=off \
 		${KINORA_CONFIGURE_ARGS:-}
 	cmake --build "$BD/emu68-common" -j"$(nproc)" --target install
 fi
@@ -90,6 +94,7 @@ for component in "videocodec-library:${KINORA_VIDEOCODEC_SOURCE_DIR:-external/vi
 		-DCMAKE_INSTALL_PREFIX="$VP" \
 		-DCMAKE_PREFIX_PATH="$EP;$VP" \
 		-DEMU68_BUILD_STAMP="${KINORA_BUILD_STAMP:-}" \
+		-DEMU68_DEBUG_BACKEND=off \
 		${KINORA_CONFIGURE_ARGS:-}
 	cmake --build "$BD/$name" -j"$(nproc)" --target install
 done
@@ -101,7 +106,7 @@ cmake -S . -B "$BD" \
 	-DKINORA_BUILD_STAMP="${KINORA_BUILD_STAMP:-}" \
 	-DKINORA_VIDEOCODEC_SOURCE_DIR="/work/${KINORA_VIDEOCODEC_SOURCE_DIR:-external/videocodec-library}" \
 	-DKINORA_RPIVID_SOURCE_DIR="/work/${KINORA_RPIVID_SOURCE_DIR:-external/rpivid-codec}" \
-	-DKINORA_PGO=USE -DKINORA_TRACE=OFF \
+	-DKINORA_PGO=USE -DKINORA_TRACE=OFF -DEMU68_DEBUG_BACKEND=off \
 	${KINORA_CONFIGURE_ARGS:-}
 
 cmake --build "$BD" -j"$(nproc)" "$@"

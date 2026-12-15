@@ -1,0 +1,45 @@
+Kinora: a live HLS playlist that fails to load is asked for again (docs/architecture.md, section 4.2)
+
+A live stream's playlist is loaded again every few seconds, for as long as the stream plays.
+hls.c ended the stream at the first load that failed, so one lost request, or a server that
+was started again, ended a channel. Such a load now counts as one that brought no new segment:
+the stream goes on with the segments known, and the playlist is asked for again after the
+usual interval, half its target duration. Five failures in a row are let pass, and the sixth
+ends the stream with its error. A caller's break (AVERROR_EXIT) ends it at once, as before.
+
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -134,6 +134,7 @@
+     int m3u8_hold_counters;
+     int64_t cur_seg_offset;
+     int64_t last_load_time;
++    int failed_reloads; /* in a row */
+ 
+     /* Currently active Media Initialization Section */
+     struct segment *cur_init_section;
+@@ -1678,6 +1679,9 @@
+     return 0;
+ }
+ 
++/* A live playlist that fails to load is asked for again this many times in a row */
++#define MAX_FAILED_RELOADS 5
++
+ static int reload_playlist(struct playlist *v, HLSContext *c)
+ {
+     int ret = 0;
+@@ -1715,7 +1719,14 @@
+                 if (ret != AVERROR_EXIT)
+                     av_log(v->parent, AV_LOG_WARNING, "Failed to reload playlist %d\n",
+                            v->index);
+-                return ret;
++                if (ret == AVERROR_EXIT || ++v->failed_reloads > MAX_FAILED_RELOADS)
++                    return ret;
++                /* Go on with the segments known. The next try waits for the
++                 * interval, as after a load that brought nothing new. */
++                v->last_load_time = av_gettime_relative();
++                ret = 0;
++            } else {
++                v->failed_reloads = 0;
+             }
+             /* If we need to reload the playlist again below (if
+              * there's still no more segments), switch to a reload

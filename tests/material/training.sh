@@ -105,4 +105,21 @@ clip alaw_st.avi stereo -c:a pcm_alaw
 clip mulaw_st.avi stereo -c:a pcm_mulaw
 clip lpcm_51.vob 5.1 -c:a pcm_dvd
 
+# the demuxers a radio's stream comes through, which open such files too: MP3, AAC in ADTS, Ogg with
+# Vorbis and with Opus, FLAC
+clip radio.mp3 stereo -c:a libmp3lame -b:a 128k
+clip radio.aac stereo -c:a aac -b:a 128k -f adts
+clip radio.ogg stereo -c:a libvorbis
+clip radio.opus stereo -c:a libopus -b:a 96k
+clip radio.flac stereo -c:a flac
+
+# HLS's demuxer over files beside its playlist: the transport stream in segments of four seconds, and the H.265 MP4
+# as fragmented MP4, the hls demuxer reading each through the nested mpegts and mov demuxers
+HLS_VOD="-f hls -hls_time 4 -hls_list_size 0 -hls_playlist_type vod"
+# shellcheck disable=SC2086
+[ -f hls_ts/index.m3u8 ] || { mkdir -p hls_ts && $FF -i h264.ts -map 0 -c copy $HLS_VOD -hls_segment_filename hls_ts/seg%03d.ts hls_ts/index.m3u8; }
+# shellcheck disable=SC2086
+[ -f hls_fmp4/index.m3u8 ] || { mkdir -p hls_fmp4 && $FF -i h265.mp4 -c copy -tag:v hvc1 $HLS_VOD -hls_segment_type fmp4 \
+	-hls_segment_filename hls_fmp4/seg%03d.m4s hls_fmp4/index.m3u8; }
+
 ls -la "$OUT" | grep -v source

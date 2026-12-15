@@ -1,9 +1,20 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * trace.h - where the engine's time goes, as emu68-common's perf slots on
- * Emu68's debug port, in a build made with KINORA_TRACE (player/CMakeLists.txt):
- * for diagnosis, never in a release.  trace_report() prints them every two
- * seconds, in the grammar emu68-common's scripts/perf-report.py reads.
+ * trace.h - where the engine's time goes, printed on Emu68's debug port.
+ *
+ * Only a build made with KINORA_TRACE (player/CMakeLists.txt) has any of this; it
+ * is for diagnosis and never goes into a release.  In every other build the
+ * macros below are empty and trace.c is not compiled.
+ *
+ * Every two seconds it prints emu68-common's perf slots, which
+ * scripts/perf-report.py there reads.  In between it prints a note
+ *
+ *   - for a video packet whose time jumps from the one before, since a film's
+ *     times can be wrong;
+ *   - for each picture dropped, with what the engine's task did since the
+ *     picture before: it ran, it was preempted (ready to run while another task
+ *     had the CPU), or it waited.  Exec's switch hooks (tc_Switch, tc_Launch)
+ *     measure that.
  */
 #ifndef KINORA_TRACE_H
 #define KINORA_TRACE_H
@@ -20,24 +31,42 @@ enum trace_slot
 	TRACE_SHOWN,        /* a picture shown: how far behind the clock */
 	TRACE_DROPPED,      /* a picture dropped: how far behind the clock */
 	TRACE_FLIP,         /* the flipper's ScrollVPort() */
+	TRACE_WOKE,         /* the engine woken by its timer: how long after the time it was set for */
+	TRACE_PREEMPTED,    /* a picture shown or dropped: how long the engine was preempted since the one before */
 	TRACE_SLOTS,        /* the last: the slots before it */
 };
 
 #ifdef KINORA_TRACE
 #include <debug.h>
 #include <perf.h>
+#include <libraries/videocodec.h>
 extern struct perf trace_perf;
 extern struct perf_hist trace_reads;
 #define TRACE_T0(var) PERF_T0(var)
 #define TRACE_ADD(slot, var) PERF_ADD(&trace_perf, (slot), (var))
 #define TRACE_VALUE(slot, us) PERF_ADD(&trace_perf, (slot), get_time() - (u32)(us)) /* a value, not a time taken */
 #define TRACE_READ_ADD(var) PERF_HIST_ADD(&trace_reads, get_time() - (var))
+#define TRACE_PACKET(pts, dts) trace_packet((pts), (dts))
+#define TRACE_WATCH() trace_watch()
+#define TRACE_UNWATCH() trace_unwatch()
+#define TRACE_WOKE(due, now) trace_woke((due), (now))
+#define TRACE_TAKEN(shown, pts, now) trace_taken((shown), (pts), (now))
 void trace_report(void);
+void trace_packet(VCTime pts, VCTime dts);
+void trace_watch(void);
+void trace_unwatch(void);
+void trace_woke(VCTime due, VCTime now);
+void trace_taken(BOOL shown, VCTime pts, VCTime now);
 #else
 #define TRACE_T0(var) ((void)0)
 #define TRACE_ADD(slot, var) ((void)0)
 #define TRACE_VALUE(slot, us) ((void)0)
 #define TRACE_READ_ADD(var) ((void)0)
+#define TRACE_PACKET(pts, dts) ((void)0)
+#define TRACE_WATCH() ((void)0)
+#define TRACE_UNWATCH() ((void)0)
+#define TRACE_WOKE(due, now) ((void)0)
+#define TRACE_TAKEN(shown, pts, now) ((void)0)
 #define trace_report() ((void)0)
 #endif
 

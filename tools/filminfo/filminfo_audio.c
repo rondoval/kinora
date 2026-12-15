@@ -21,6 +21,7 @@ struct totals
 	ULONG frames;        /* frames received */
 	ULONG samples;       /* their sample frames */
 	ULONG bad;           /* packets the decoder could not read */
+	LONG read_error;     /* what the last DMX_ReadPacket() answered: DMXERR_END at the film's end */
 	VCTime first;        /* the first frame's time */
 	struct ACFrame last; /* the last frame, for its rate and channels */
 	BPTR output;         /* where the samples go, 0 for nowhere */
@@ -73,6 +74,26 @@ static LONG receive_frames(struct ACSession *session, struct totals *totals)
 }
 
 /**
+ * packet_next() - Read the next packet to decode.
+ * @source: the source, the stream selected
+ * @read:   gets the packet, to be released
+ * @most:   PACKETS: the end after this many, 0 for the stream's end
+ * @totals: the run's counts; gets the packet, or why there is none
+ *
+ * Return: TRUE with a packet.
+ */
+static BOOL packet_next(struct DMXSource *source, struct DMXPacket *read, ULONG most, struct totals *totals)
+{
+	if (most != 0 && totals->packets >= most)
+		return FALSE;
+	totals->read_error = DMX_ReadPacket(source, read);
+	if (totals->read_error != 0)
+		return FALSE;
+	totals->packets++;
+	return TRUE;
+}
+
+/**
  * decode_packets() - Send the stream's packets to the decoder, then its end.
  * @source:  the source, the stream selected
  * @session: the session
@@ -88,13 +109,12 @@ static LONG decode_packets(struct DMXSource *source, struct ACSession *session, 
 	{
 		struct DMXPacket read = {.Size = sizeof(read)};
 		struct ACPacket packet = {.Size = sizeof(packet)}; /* Length 0, the end, unless a packet was read */
-		BOOL have = (most == 0 || totals->packets < most) && DMX_ReadPacket(source, &read) == 0;
+		BOOL have = packet_next(source, &read, most, totals);
 		if (have)
 		{
 			packet.Data = read.Data;
 			packet.Length = read.Length;
 			packet.Pts = read.Pts;
-			totals->packets++;
 		}
 		error = AC_SendPacket(session, &packet);
 		if (have)
@@ -143,7 +163,7 @@ static struct ACSession *session_open(const struct DMXStream *stream, const LONG
  * @source: the source
  * @args:   the template's
  *
- * Return: RETURN_OK, RETURN_FAIL when there is no stream, no decoder or the decoding fails.
+ * Return: RETURN_OK, RETURN_FAIL when there is no stream, no decoder, or the reading or the decoding fails.
  */
 int audio_decode(struct DMXSource *source, const LONG *args)
 {
@@ -175,6 +195,6 @@ int audio_decode(struct DMXSource *source, const LONG *args)
 	       (unsigned long)totals.frames, (unsigned long)totals.samples, milliseconds(totals.first));
 	printf("rate=%lu channels=%lu layout=%lx format=%lu\n", (unsigned long)totals.last.SampleRate, (unsigned long)totals.last.Channels,
 	       (unsigned long)totals.last.Layout, (unsigned long)totals.last.Format);
-	printf("decode=%ld\n", (long)error);
-	return error == ACERR_END ? RETURN_OK : RETURN_FAIL;
+	printf("read=%ld decode=%ld\n", (long)totals.read_error, (long)error);
+	return error == ACERR_END && read_ended_well(totals.read_error) ? RETURN_OK : RETURN_FAIL;
 }

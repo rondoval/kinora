@@ -1,0 +1,24 @@
+Kinora: HLS's streams parsed for their headers (docs/architecture.md, section 4.2)
+
+hls.c copies each nested demuxer's stream parameters to its own streams before any packet
+was parsed, and leaves the rest to the caller's avformat_find_stream_info(), which learns a
+picture's size and a sound's layout by decoding. demuxer.library's FFmpeg has parsers and no
+decoders, so an HLS stream's video came out without its size, which videocodec.library's
+decoders are refused or taken by at their open. The streams hls hands on are marked to be
+parsed for their headers (AVSTREAM_PARSE_HEADERS): their packets are whole already, and the
+parsers fill the sizes in as they do for a transport stream read alone.
+
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2193,6 +2193,11 @@
+ 
+     ffstream(st)->need_context_update = 1;
+ 
++    /* Without decoders avformat_find_stream_info() learns a picture's size
++     * and a sound's layout from a parser alone: parse the headers of the
++     * whole packets handed on. */
++    ffstream(st)->need_parsing = AVSTREAM_PARSE_HEADERS;
++
+     return 0;
+ }
+ 

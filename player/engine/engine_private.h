@@ -2,125 +2,119 @@
 /*
  * engine_private.h - the engine's own structures.
  *
- *   engine.c         the front's calls, the engine's task, its commands and its loop
- *   engine_file.c    the file: opened, its streams chosen, seeking
- *   engine_reader.c  the reader, the process that reads the file's packets ahead into the queues
- *   engine_video.c   the video decoder: packets in, pictures out and shown by the clock
- *   engine_audio.c   the audio decoder: packets in, samples to the audio output
- *   engine_stats.c   the statistics: counted, summed up a second, written as text
+ * In the front's task:
  *
- * Everything but the front's calls in engine.c and the reader's own part of
- * engine_reader.c runs in the engine's task.
+ *   engine.c            the front's calls: each sends the engine's task one command (engine_command.h)
+ *
+ * In the engine's task, which makes no demuxer.library call that can wait:
+ *
+ *   engine_task.c       the task: its start, its loop, its end
+ *   engine_command.c    the front's commands carried out
+ *   engine_film.c       a film's life: opened, played, moved in, ended, closed; its clock started and stopped
+ *   engine_tracks.c     which of the film's streams are played; its tracks and chapters listed, another track chosen
+ *   engine_reader.c     the reader: its jobs given to it, and what it has read taken
+ *   engine_buffer.c     how far a film is read ahead, and the buffering of one that comes over the network
+ *   engine_video.c      the video decoder: packets in, pictures out
+ *   engine_pictures.c   the decoded pictures: waiting for their time, shown by the clock or dropped
+ *   engine_audio.c      the audio decoder: packets in, samples to the audio output
+ *   engine_stats.c      the statistics: counted, summed up a second
+ *   engine_stats_text.c the statistics written as text
+ *   engine_failure.c    why a film did not open or its video stopped, written as a sentence
+ *
+ * In the reader's process:
+ *
+ *   engine_reader_process.c  opens the film, moves in it, reads its packets ahead into the queues, closes it
+ *
+ * In both, the reader's share being the hook that demuxer.library calls while the reader opens a film:
+ *
+ *   engine_variant.c    an HLS film offered in several sizes: which one is played
+ *
+ * The film's clock, the packets' queues, the skip ladder and the trace have headers of their own (clock.h, queue.h,
+ * skip.h, trace.h).
+ *
+ * A field of struct engine belongs to the engine's task unless its comment says otherwise:
+ *
+ * - "queue_lock": both tasks use the field, and only with that semaphore held.
+ * - "the reader reads it": it needs no lock, as the engine changes it only while the reader does
+ *   not run, or as it is one word and the reader is content with its value before or after the
+ *   change.
  */
 #ifndef KINORA_ENGINE_PRIVATE_H
 #define KINORA_ENGINE_PRIVATE_H
 
 #include <exec/ports.h>
+#include <dos/dos.h>
 #include <dos/dosextens.h>
-#include <devices/timer.h>
+#include <utility/hooks.h>
 #include <libraries/demuxer.h>
 #include <libraries/audiocodec.h>
 
 #include "engine.h"
+#include "time_units.h"
+#include "../wake_timer.h"
 #include "clock.h"
 #include "queue.h"
+#include "skip.h"
 #include "../audio/audio_out.h"
 #include "../subtitles/subtitles.h"
 #include "../display/display.h"
+#include "array_count.h"
 
 #define FREE_PACKETS 32        /* the decoder's input packets the engine can hold empty */
 #define READY_FRAMES 32        /* the decoded pictures that can wait for their time */
 #define NO_STREAM (-1L)        /* video_index, audio_index: the file has none to play */
 #define SUBTITLE_NAME_SIZE 512 /* a subtitle file's path, with its NUL */
 #define SOURCE_STREAMS 32u     /* the streams DMX_SelectStreams() can name */
-#define DONE_PACKETS 256       /* packets the engine is done with that can wait for the reader to release them */
+#define TITLES_AHEAD 8         /* titles read ahead that can wait for their time; one more drops the oldest */
+#define RATE_HUNDREDTHS 100    /* statistics.last_rate counts pictures a second in hundredths */
 
-/* What the front asks for */
-enum engine_command
+/* The signals the engine sends the reader (engine_reader.c); the last two also break a wait on the network */
+#define READER_LOOK SIGBREAKF_CTRL_F /* something has changed: packets were taken, a queue dropped, a decoder made */
+#define READER_END SIGBREAKF_CTRL_C  /* close the film and end */
+#define READER_MOVE SIGBREAKF_CTRL_D /* move in the film */
+
+/*
+ * The most packets out of demuxer.library at any time: three queues full, and the one the reader reads before it next
+ * releases what the engine has done with.
+ */
+#define PACKETS_OUT_MOST (3 * QUEUE_PACKETS + 1)
+
+/* A title the reader has read, waiting for the clock to reach the sound it names */
+struct title_ahead
 {
-	COMMAND_OPEN,
-	COMMAND_CLOSE,
-	COMMAND_PLAY,
-	COMMAND_SEEK,
-	COMMAND_VOLUME,
-	COMMAND_PLACE,
-	COMMAND_STATUS,
-	COMMAND_TRACKS,
-	COMMAND_SELECT,
-	COMMAND_UNIT,
-	COMMAND_SUBTITLE_FILE,
-	COMMAND_SUBTITLE_FONT,
-	COMMAND_SUBTITLE_LOOK,
-	COMMAND_CHAPTERS,
-	COMMAND_DELAYS,
-	COMMAND_ASPECT,
-	COMMAND_STATISTICS,
-	COMMAND_END, /* the last: the commands before it index the engine's table */
+	VCTime time;                  /* the time of the packet that brought it; VC_TIME_UNKNOWN: it is taken at once */
+	char title[ENGINE_TEXT_SIZE]; /* the title, UTF-8 */
 };
 
-/* What a command carries: the member named for it */
-union engine_arguments
+/* How far the reader's open of the film is */
+enum reader_open
 {
-	struct engine *engine; /* the start message: the engine the task serves */
-	struct
-	{
-		CONST_STRPTR name;                 /* the file */
-		const struct display_place *place; /* the box for its pictures */
-	} open; /* COMMAND_OPEN */
-	BOOL play;                         /* COMMAND_PLAY: run, else stand still */
-	VCTime seek_time;                  /* COMMAND_SEEK: where to */
-	ULONG volume;                      /* COMMAND_VOLUME: 0 to AUDIO_VOLUME_FULL */
-	const struct display_place *place; /* COMMAND_PLACE: the new box, NULL for none */
-	struct engine_status *status;      /* COMMAND_STATUS: filled in */
-	struct
-	{
-		struct engine_track *list; /* filled in */
-		ULONG room;                /* how many it holds */
-	} tracks; /* COMMAND_TRACKS */
-	struct
-	{
-		enum engine_track_kind kind; /* audio or subtitle */
-		LONG track;                  /* the track's stream, ENGINE_TRACK_OFF or ENGINE_TRACK_FILE */
-	} select; /* COMMAND_SELECT */
-	struct
-	{
-		ULONG number; /* the ahi.device unit */
-		BOOL shared;  /* share it with other programs */
-	} unit; /* COMMAND_UNIT */
-	CONST_STRPTR subtitle_file; /* COMMAND_SUBTITLE_FILE: the SubRip file */
-	CONST_STRPTR subtitle_font; /* COMMAND_SUBTITLE_FONT: the font file */
-	struct
-	{
-		ULONG size;     /* the font's size in percent of the normal one */
-		ULONG distance; /* the gap from the frame's edge, in percent of its rows */
-	} subtitle_look; /* COMMAND_SUBTITLE_LOOK */
-	struct
-	{
-		struct engine_chapter *list; /* filled in */
-		ULONG room;                  /* how many it holds */
-	} chapters; /* COMMAND_CHAPTERS */
-	struct
-	{
-		VCTime audio;     /* the sound behind the picture by this much */
-		VCTime subtitles; /* the subtitles behind it by this much */
-	} delays; /* COMMAND_DELAYS */
-	struct VCRational aspect; /* COMMAND_ASPECT: the shape to show the picture in */
-	struct
-	{
-		BOOL panel; /* draw the panel into the pictures */
-		char *text; /* gets the statistics as text; NULL for none */
-		ULONG room; /* its bytes */
-	} statistics; /* COMMAND_STATISTICS */
+	READER_OPENING, /* under way */
+	READER_OPENED,  /* the film is open: engine->source */
+	READER_REFUSED, /* it did not open: engine->open_error and open_cause say why */
 };
 
-/* One command and its answer */
-struct engine_message
+/* How far the film is read ahead of what plays (reader_ahead()), in microseconds: up to the last packet read, wherever
+   the packets wait, in a queue or in the decoder */
+struct read_ahead
 {
-	struct Message message;      /* Exec's part */
-	enum engine_command command; /* what to do */
-	LONG result;                 /* the answer: 0 or ENGINE_ERR_*; COMMAND_TRACKS, COMMAND_CHAPTERS: how many were listed */
-	union engine_arguments with; /* what the command carries */
+	VCTime video;  /* VC_TIME_UNKNOWN where none is decoded, or no packet of it was read yet */
+	VCTime audio;  /* the same of the sound; none was read yet of a track just chosen, either */
+	BOOL complete; /* no more is read for now (reading_wanted()): the queues hold what was asked for, one has no room
+	                  left, or the film is read to its end */
 };
+
+/* Why the film's sound is not played (engine->audio_loss) */
+enum audio_loss
+{
+	AUDIO_KEPT,      /* it plays, or the film has none */
+	AUDIO_REFUSED,   /* audiocodec.library opened no decoder for it */
+	AUDIO_FAILED,    /* its decoder failed */
+	AUDIO_RATELESS,  /* its decoder gave samples without a rate */
+	AUDIO_UNHEARD,   /* the sound output did not open */
+};
+
+#define ENGINE_VARIANTS_REFUSED 8 /* variants of an HLS master the decoder may refuse before the film fails */
 
 /* What the engine counts while it plays */
 struct statistics
@@ -131,8 +125,6 @@ struct statistics
 	VCTime behind_sum;      /* how far behind their times they were shown, together */
 	ULONG behind_measured;  /* the pictures it was measured for */
 	VCTime behind_most;     /* the most one was behind */
-	ULONG video_bytes;      /* bytes of video packets read in it */
-	ULONG audio_bytes;      /* and of audio packets */
 
 	/* The second before */
 	ULONG last_rate;        /* pictures shown a second, in hundredths (RATE_HUNDREDTHS) */
@@ -146,10 +138,7 @@ struct statistics
 	ULONG frame_width;          /* that frame's pixels */
 	ULONG frame_height;         /* and rows */
 
-	/* The last move */
-	VCTime seek_target;    /* the time moved to, VC_TIME_UNKNOWN before any move */
-	VCTime seek_video;     /* the time of the first video packet read after it, VC_TIME_UNKNOWN before one */
-	VCTime seek_audio;     /* and of the first audio packet */
+	VCTime seek_target; /* where the last move was to, VC_TIME_UNKNOWN before any */
 
 	/* The panel */
 	BOOL panel_on;                   /* it is drawn into the pictures */
@@ -157,50 +146,40 @@ struct statistics
 	ULONG text_version;              /* counts the text's changes */
 };
 
-/* What the reader counted since the engine last took it */
+/* What the reader notes of the packets of one stream it reads for its decoder */
+struct stream_reads
+{
+	ULONG packets; /* how many since the film was opened or moved in, or since the audio track was chosen */
+	ULONG bytes;   /* their bytes since the engine last asked (reader_bytes_take()) */
+	VCTime first;  /* the time of the first since the film was opened or moved in, VC_TIME_UNKNOWN before one */
+	VCTime last;   /* the decode time of the last (decode_time()); before one, where the film was opened or moved to */
+};
+
+/* And of both */
 struct reads
 {
-	ULONG video_bytes;  /* bytes of video packets read */
-	ULONG audio_bytes;  /* and of audio packets */
-	VCTime video_first; /* the first video packet's time since the file was opened or moved in, VC_TIME_UNKNOWN before one */
-	VCTime audio_first; /* and the first audio packet's */
+	struct stream_reads video;
+	struct stream_reads audio;
 };
 
 /* The engine */
-/* What the video decoder is asked to leave out (VCA_Skip) while pictures come too late, and since when (architecture 6.3) */
-struct video_skip
-{
-	ULONG level;         /* VCSK_*, the one the decoder has; ULONG as VCA_Skip carries it (videocodec.h defines, not an enum) */
-	VCTime changed;      /* clock_wall() at the last step up or back */
-	VCTime lowered;      /* clock_wall() at the last step back; 0 when the last step was up, or the step back has held */
-	VCTime hold;         /* how long without a dropped picture before a step back */
-	VCTime last_drop;    /* clock_wall() at the last dropped picture that counted */
-	VCTime calm_until;   /* clock_wall() until which drops do not count: the engine upset the pictures' flow itself */
-	ULONG drops;         /* drops that counted since drops_since */
-	VCTime drops_since;  /* clock_wall() where that count began */
-	VCTime key_last;     /* the time of the last key frame sent to the decoder, VC_TIME_UNKNOWN after an open or a move */
-	VCTime key_gap_most; /* the longest gap between two key frames seen in the film, 0 before two were seen */
-};
-
 struct engine
 {
-	/* The task */
-	struct engine_setup setup;   /* what the front asked for */
-	struct Process *process;     /* the engine's task */
+	/* The task (engine_task.c) */
+	struct engine_setup setup;   /* what the front asked for; the reader reads trust_all */
+	struct Process *process;     /* the engine's task; the reader reads it, to signal it */
 	struct MsgPort *reply_port;  /* the front's: where its commands come back */
-	struct MsgPort *port;        /* the engine's: where the commands go; not the process's own port, which is dos.library's */
-	struct engine_message start; /* the message that starts the task; its answer is the task's readiness */
+	struct MsgPort *port;        /* the engine's: where the commands go; the process's own port is dos.library's */
 
-	/* The timer that wakes the task for the next picture */
-	struct MsgPort *timer_port; /* where its request comes back */
-	struct timerequest *timer;  /* the request */
-	BOOL timer_open;            /* timer.device is open on it */
-	BOOL timer_sent;            /* the request is out */
-	VCTime wake_time;           /* the E-clock time it is set for */
+	/* The timer that wakes the task for the next picture (engine_wake_in()) */
+	struct wake_timer timer; /* the timer */
+	VCTime wake_time;        /* the E-clock time it is set for, while it runs */
 
-	/* The playing */
+	/* The playing (engine_film.c) */
 	enum engine_state state;  /* what the engine is doing */
-	LONG error;               /* what stopped the playing */
+	LONG error;               /* ENGINE_ERR_* of what stopped the playing or the last open, 0 for nothing */
+	LONG error_cause;         /* the library's reason: an IoErr() with ENGINE_ERR_FILE, a VCERR_* with ENGINE_ERR_VIDEO,
+	                             a DMXNE_* or HTTP status with ENGINE_ERR_NETWORK; 0 for none */
 	struct clock clock;       /* the film's time */
 	ULONG volume;             /* the level, kept across files */
 	VCTime audio_delay;       /* the sound behind the picture by this much, kept across files */
@@ -208,97 +187,203 @@ struct engine
 	struct VCRational aspect; /* the shape to show the picture in; Num 0 for the stream's own */
 
 	/* The file */
-	struct DMXSource *source; /* the file */
-	struct DMXInfo file_info; /* what it is */
-	volatile BOOL file_end;   /* its last packet was read: the reader's, under queue_lock */
+	char film_name[FILM_NAME_SIZE]; /* its path, or its http:// or https:// address; the reader reads it */
+	VCTime open_from;               /* where it starts once it is open; 0 for its beginning */
+	BOOL play_wanted;               /* the front's last word: play (TRUE) or pause; a film plays by it once it is open */
+	struct DMXSource *source;       /* the open film, set by the reader before it says READER_OPENED */
+	struct DMXInfo file_info;       /* what it is, as it was opened; out of date while no film is open (film_is_open()) */
+	VCTime ahead_time;              /* microseconds of each stream the reader keeps read ahead; queue_lock */
+	BOOL buffering;                 /* the film stands until its queues have filled (engine_buffer.c) */
+	ULONG buffer_count;             /* how often it had to buffer while it played, since the open */
 
-	/* The video */
-	LONG video_index;                            /* the stream decoded as video, NO_STREAM for none */
+	/* The video decoder (engine_video.c) */
+	LONG video_index;                            /* the stream decoded as video, NO_STREAM for none; the reader reads it */
 	struct DMXStream video_stream;               /* that stream */
-	struct queue video_queue;                    /* its packets read ahead */
-	struct VCSession *video_decoder;             /* the decoder, NULL for none */
+	struct queue video_queue;                    /* its packets read ahead; queue_lock */
+	struct VCSession *video_decoder;             /* the decoder, NULL for none; the reader reads whether there is one */
 	char video_backend[VC_BACKEND_NAME_SIZE];    /* the backend videocodec.library gave it (VCA_BackendName) */
-	char video_converter[VC_BACKEND_NAME_SIZE];  /* the backend of the converter behind it, empty for none (VCA_ConverterName) */
+	char video_converter[VC_BACKEND_NAME_SIZE];  /* the backend of its converter, empty for none (VCA_ConverterName) */
 	BYTE video_signal;                           /* the signal it wakes the engine with */
 	struct VCPacket *free_packets[FREE_PACKETS]; /* its input packets waiting to be filled */
 	ULONG free_packet_count;                     /* how many */
 	ULONG head_sent_bytes;                       /* of the queue's first packet, the bytes the decoder has */
-	struct VCFrame *ready_frames[READY_FRAMES];  /* decoded pictures waiting for their time, a ring */
-	ULONG ready_head;                            /* the next to show */
-	ULONG ready_count;                           /* how many wait */
 	BOOL video_end_sent;                         /* the decoder was told the stream's end */
-	BOOL video_done;                             /* and gave its last picture */
+	BOOL video_done;                             /* it gave its last picture, or it failed and gives none any more */
 	struct VCStreamInfo video_shape;             /* the stream's shape as the decoder told it */
 	BOOL decoder_sized;                          /* the decoder knows the size to scale to */
 	struct display *display;                     /* where pictures go, NULL for nowhere */
+	struct display_refusal screen_refusal;       /* why the screen named last does not take the pictures; REFUSAL_NONE
+	                                                while it does, and for a window */
+	struct skip_ladder skip;                     /* what a decoder that is too slow leaves out (skip.h) */
+	enum skip_decode skip_applied;               /* the level of decoding the decoder was last told (VCA_Skip) */
+	BOOL jumping;                                /* a jump is under way (skip.h): packets leave the queue unsent up to the
+	                                                first key frame still to come */
+
+	/* The pictures it has made (engine_pictures.c) */
+	struct VCFrame *ready_frames[READY_FRAMES];  /* decoded pictures waiting for their time, a ring */
+	BOOL ready_decoded_late[READY_FRAMES];       /* at the same place as each: it was decoded late (skip.h) */
+	ULONG ready_head;                            /* the next to show */
+	ULONG ready_count;                           /* how many wait */
+	VCTime video_time_last;                      /* the time of the last picture from the decoder, VC_TIME_UNKNOWN after
+	                                                an open or a move */
+	VCTime video_step;                           /* the shortest time from one picture to the next: by the frame rate, or
+	                                                less when pictures came closer; 0 while unknown */
 	BOOL first_shown;                            /* a picture was shown since the file was opened or moved in */
-	BOOL catching_up;                            /* since a move no picture came in time yet: late ones are not counted as dropped */
-	struct video_skip skip;                      /* what the decoder is asked to leave out while it falls behind (architecture 6.3) */
+	VCTime move_target;                          /* the time the last move to a time asked for, VC_TIME_UNKNOWN for none
+	                                                since the open or a move to a key frame: the first picture after it
+	                                                is the one of that time, and the sound starts there (film_seek()) */
+	BOOL move_skipping;                          /* the decoder leaves the B-pictures out while that move passes the
+	                                                pictures before its time over (decoding_wanted()) */
+	VCTime move_passed;                          /* the time of the last picture passed over since the move, as it came
+	                                                before move_target; VC_TIME_UNKNOWN for none */
+	BOOL catching_up;                            /* no picture came in time yet since a move: late ones are not counted as
+	                                                dropped */
 	ULONG frames_shown;                          /* pictures shown */
 	ULONG frames_dropped;                        /* pictures too late to show */
+	ULONG frames_decoded_late;                   /* of those, the ones that were decoded late (skip.h) */
+	ULONG frames_retimed;                        /* pictures whose time was corrected (frame_retime()) */
 
-	/* The audio */
-	LONG audio_index;                  /* the stream decoded as audio, NO_STREAM for none */
+	/* The audio (engine_audio.c) */
+	LONG audio_index;                  /* the stream decoded as audio, NO_STREAM for none; the reader reads it */
 	struct DMXStream audio_stream;     /* that stream */
-	struct queue audio_queue;          /* its packets read ahead */
-	struct ACSession *audio_decoder;   /* the decoder, NULL for none */
+	struct queue audio_queue;          /* its packets read ahead; queue_lock */
+	struct ACSession *audio_decoder;   /* the decoder, NULL for none; the reader reads whether there is one */
 	char audio_backend[AC_BACKEND_NAME_SIZE]; /* the backend audiocodec.library gave it (ACA_BackendName) */
 	struct audio_out *audio_out;       /* the sound output, opened at the first decoded samples */
 	BYTE audio_signal;                 /* the signal the output wakes the engine with */
 	BOOL audio_32bit;                  /* ahi.device takes 32-bit samples, so the decoder gives them (audio_open()) */
 	BOOL audio_surround;               /* the output plays 7.1: the unit's mode is a 7.1 one (audio_open()) */
-	struct ACFrame pending_samples;    /* decoded samples not yet all in the output's ring */
+	struct ACFrame pending_samples;    /* the samples decoded last, perhaps not yet all in the output's ring; all 0 before
+	                                      the film's first */
 	BOOL pending_held;                 /* pending_samples holds samples */
 	ULONG pending_written;             /* how many of its sample frames are in the ring */
 	struct audio_placement placement;  /* 7.1: where AHI's channels are in the pending samples, for the layout last seen */
 	BOOL audio_end_sent;               /* the decoder was told the stream's end */
 	BOOL audio_done;                   /* and gave its last samples */
-	BOOL sound_waits;                  /* since the open or a move the sound waits for the first picture's time (audio_feed()) */
+	BOOL sound_later;                  /* the film has no sound here, as it starts later or after a gap (sound_early(),
+	                                      sound_missing()): the clock does not wait for it */
+	BOOL sound_waits;                  /* since an open or a move the sound waits for the first picture's time
+	                                      (sound_before_picture()) */
+	enum audio_loss audio_loss;        /* why the sound was given up, AUDIO_KEPT while it was not */
+	LONG audio_loss_code;              /* the library's word on it: an ACERR_*, or a dos.library or ahi.device error */
 
-	/* The subtitles */
+	/* The subtitles (engine_tracks.c) */
 	struct subtitles *subtitles;            /* the cues of the stream or file chosen */
-	LONG subtitle_index;                    /* the stream shown, ENGINE_TRACK_OFF or ENGINE_TRACK_FILE */
+	LONG subtitle_index;                    /* the stream shown, ENGINE_TRACK_OFF or ENGINE_TRACK_FILE; the reader reads
+	                                           it */
 	ULONG subtitle_codec;                   /* DMXS_* of that stream */
 	char subtitle_name[SUBTITLE_NAME_SIZE]; /* the SubRip file, empty for none */
 
-	/* The reader: the process that reads the file ahead (engine_reader.c) */
-	struct Process *reader;                      /* the process, NULL while none runs */
-	struct SignalSemaphore file_lock;            /* held for every DMX_ call on the file: a read by the reader, the rest by the engine */
-	struct SignalSemaphore queue_lock;           /* guards the queues, file_end, done_packets and reads */
-	BYTE reader_signal;                          /* the engine's signal the reader wakes it with: packets read, the file's end, gone */
-	volatile BOOL reader_gone;                   /* the reader has ended */
-	struct queue subtitle_queue;                 /* subtitle packets read, for the engine to make cues of */
-	struct DMXPacket done_packets[DONE_PACKETS]; /* packets the engine is done with, for the reader to release */
-	ULONG done_count;                            /* how many */
-	struct reads reads;                          /* what the reader counted */
+	/* The reader: the process that opens the film, moves in it, reads it ahead and closes it (engine_reader.c says how
+	   the two work together) */
+	struct Process *reader;            /* the process, NULL while none runs */
+	BYTE reader_signal;                /* the signal it wakes the engine with: the film opened, a packet was read, ... */
+	struct SignalSemaphore queue_lock; /* guards what the two share: the three queues, and the fields that name it */
+	volatile BOOL reader_gone;         /* set by the reader as the last thing it does; read without the lock */
+
+	/* The reader's open: its outcome, written before opened says that there is one */
+	enum reader_open opened; /* how far it is; queue_lock */
+	LONG open_error;         /* a refused open: the DMXERR_* */
+	LONG open_cause;         /* what was behind it (failure_cause()) */
+
+	/* The reader's jobs, noted by the engine (queue_lock); a queue to empty is marked itself (queue.h) */
+	BOOL end_asked;    /* close the film and end */
+	ULONG moves_asked; /* counts the moves asked for */
+	ULONG moves_made;  /* the count the last move made had: below moves_asked while one is still to make */
+	VCTime move_time;  /* where the last one asked for goes */
+
+	/* What the reader has read (queue_lock) */
+	volatile BOOL file_end;      /* nothing more comes: the film's last packet was read, or a read failed.  Also read
+	                                without the lock, where it does not matter that a TRUE is seen a pass later */
+	LONG read_error;             /* the DMXERR_* of the read or the move that failed and so ended the film; 0 at its end */
+	LONG read_cause;             /* what was behind it (failure_cause()) */
+	LONG net_detail;             /* where demuxer.library writes why it failed with DMXERR_NETWORK (DMXA_DetailPtr): for
+	                                the reader alone, without the lock */
+	struct queue subtitle_queue; /* subtitle packets, for the engine to make cues of; the other two queues are above */
+	struct reads reads;          /* what it noted of that */
+
+	/* Packets on their way back to demuxer.library, each by its DMXPacket.Private */
+	APTR done[PACKETS_OUT_MOST];      /* those the engine is done with; queue_lock */
+	ULONG done_count;                 /* how many; queue_lock */
+	APTR releasing[PACKETS_OUT_MOST]; /* the reader's own: what it releases now, with the lock let go */
+
+	/* A radio's station and titles (queue_lock); a film from a disk has its own title */
+	char station[ENGINE_TEXT_SIZE];                /* the station's name, UTF-8; empty for none */
+	char title[ENGINE_TEXT_SIZE];                  /* what plays at the clock's time, UTF-8; empty for none */
+	ULONG title_count;                             /* how often it changed since the open; changed by the engine alone */
+	struct title_ahead titles_ahead[TITLES_AHEAD]; /* titles read ahead of the clock, a ring */
+	ULONG titles_ahead_head;                       /* the oldest */
+	ULONG titles_ahead_count;                      /* how many wait */
+
+	/* An HLS film offered in several variants (engine_variant.c).  The hook runs in the reader's open and reads these;
+	   the engine changes them only for the next open. */
+	struct Hook variant_hook;                        /* DMXA_VariantHook */
+	ULONG screen_width;                              /* the full screen's pixels: no larger variant is wanted; 0 while not
+	                                                    known */
+	ULONG screen_height;                             /* and rows */
+	ULONG variants_refused[ENGINE_VARIANTS_REFUSED]; /* the variants the video decoder refused since the front's open */
+	ULONG variants_refused_count;                    /* how many */
+
+	/* An address that answers with a playlist instead of a film */
+	BOOL keep_playlist;  /* keep it for the front; FALSE plays its first entry that opens.  The reader reads it */
+	char *playlist_text; /* the one kept, until the front takes it (engine_playlist()); NULL for none.  The reader's
+	                        until the open has failed, the engine's then */
 
 	struct statistics statistics; /* what is counted */
 };
 
-/* engine.c */
+/* engine_task.c */
+struct Process *engine_task_start(void);
 void engine_wake_in(struct engine *engine, VCTime delay);
-void engine_clock_start(struct engine *engine);
 
-/* engine_file.c */
-LONG file_open(struct engine *engine, CONST_STRPTR name);
-void file_close(struct engine *engine);
-ULONG file_tracks(struct engine *engine, struct engine_track *tracks, ULONG room);
-LONG file_select(struct engine *engine, enum engine_track_kind kind, LONG track);
-LONG file_load_subtitles(struct engine *engine, CONST_STRPTR name);
-ULONG file_chapters(struct engine *engine, struct engine_chapter *chapters, ULONG room);
-LONG file_seek(struct engine *engine, VCTime time);
+/* engine_film.c */
+BOOL film_is_open(const struct engine *engine);
+BOOL film_by_url(const struct engine *engine);
+LONG film_load(struct engine *engine, CONST_STRPTR name, VCTime from, BOOL keep_playlist);
+void film_unload(struct engine *engine);
+void film_run(struct engine *engine, BOOL run);
+LONG film_seek(struct engine *engine, VCTime time, BOOL exact);
+void film_reseek(struct engine *engine);
+void film_clock_start(struct engine *engine);
+void film_clock_stop(struct engine *engine);
+void film_pass(struct engine *engine);
+
+/* engine_tracks.c */
+LONG tracks_choose(struct engine *engine);
+ULONG tracks_list(struct engine *engine, struct engine_track *tracks, ULONG room);
+LONG tracks_select(struct engine *engine, enum engine_track_kind kind, LONG track);
+LONG tracks_subtitle_file(struct engine *engine, CONST_STRPTR name);
+ULONG chapters_list(struct engine *engine, struct engine_chapter *chapters, ULONG room);
+
+/* engine_variant.c */
+void variant_setup(struct engine *engine);
+void variant_forget(struct engine *engine);
+BOOL variant_refuse(struct engine *engine);
 
 /* engine_reader.c */
 BOOL reader_start(struct engine *engine);
+enum reader_open reader_opened(struct engine *engine);
 void reader_end(struct engine *engine);
-void reader_hold(struct engine *engine);
-void reader_let_go(struct engine *engine);
+void reader_move(struct engine *engine, VCTime time);
+void reader_drop(struct engine *engine, struct queue *queue);
+void reader_wake(struct engine *engine);
 const struct DMXPacket *reader_next(struct engine *engine, struct queue *queue, BOOL *ended);
+BOOL reader_waiting(struct engine *engine, struct queue *queue);
 void reader_take(struct engine *engine, struct queue *queue);
-void reader_flush(struct engine *engine, struct queue *queue);
 void reader_subtitles(struct engine *engine);
-void reader_reads_take(struct engine *engine, struct reads *reads);
-void reader_reads_reset(struct engine *engine);
+BOOL reading_wanted(const struct engine *engine);
+void reader_ahead(struct engine *engine, struct read_ahead *ahead);
+void reader_bytes_take(struct engine *engine, ULONG *video, ULONG *audio);
+void reader_titles_start(struct engine *engine);
+BOOL reader_titles_follow(struct engine *engine, VCTime now);
+
+/* engine_reader_process.c */
+struct Process *reader_process_start(struct engine *engine);
+
+/* engine_buffer.c */
+void buffer_begin(struct engine *engine);
+void buffer_follow(struct engine *engine);
+ULONG buffer_filled(struct engine *engine);
 
 /* engine_video.c */
 LONG video_open(struct engine *engine);
@@ -306,8 +391,16 @@ void video_close(struct engine *engine);
 void video_pump(struct engine *engine);
 void video_flush(struct engine *engine);
 void video_place(struct engine *engine, const struct display_place *place);
-void video_calm(struct engine *engine);
 void video_attach(struct engine *engine);
+void video_calm(struct engine *engine);
+
+/* engine_pictures.c */
+void pictures_reset(struct engine *engine);
+void pictures_moved(struct engine *engine);
+void pictures_release(struct engine *engine);
+void pictures_add(struct engine *engine, struct VCFrame *frame);
+void pictures_show(struct engine *engine);
+void pictures_ended(struct engine *engine);
 
 /* engine_audio.c */
 void audio_open(struct engine *engine);
@@ -317,9 +410,15 @@ void audio_flush(struct engine *engine);
 
 /* engine_stats.c */
 void stats_reset(struct engine *engine);
-void stats_count_seek(struct engine *engine, VCTime time);
 void stats_count_frame(struct engine *engine, const struct VCFrame *frame);
-void stats_write(struct engine *engine, char *to, ULONG room, BOOL inside);
 void stats_tick(struct engine *engine);
+BOOL stats_panel_show(struct engine *engine, BOOL on);
+
+/* engine_stats_text.c */
+void stats_write(struct engine *engine, char *to, ULONG room, BOOL inside);
+const char *video_codec_name(ULONG codec);
+
+/* engine_failure.c */
+void failure_write(const struct engine *engine, char *text, ULONG room);
 
 #endif /* KINORA_ENGINE_PRIVATE_H */

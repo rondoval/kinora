@@ -58,8 +58,11 @@ jobs:
             echo "::error::RELEASE-NOTES.md was not updated in this PR"; exit 1
           fi
 
+      # FFmpeg without its profiles: they fit only the compiler they were trained with, so
+      # every rebuild of the toolchain image would fail a component's PR until Kinora is
+      # trained again. Kinora's own builds and releases keep them.
       - name: Build the component inside Kinora
-        run: env "${{ inputs.source_dir_var }}=_pr/component" ./scripts/docker-build.sh
+        run: env "${{ inputs.source_dir_var }}=_pr/component" KINORA_CONFIGURE_ARGS=-DKINORA_PGO=OFF ./scripts/docker-build.sh
 
       - name: The component's code gates
         if: ${{ inputs.gates != '' }}

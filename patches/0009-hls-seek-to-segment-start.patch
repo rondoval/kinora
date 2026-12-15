@@ -1,0 +1,40 @@
+Kinora: an HLS seek starts at the key frame of the segment it goes to (docs/architecture.md, section 4.2)
+
+hls_read_seek() goes to the segment that holds the time asked for, and hls_read_packet() then
+drops the packets before that segment's start. The start is worked out from the playlist: the
+first segment's time and the lengths of the segments, which servers round. A segment whose key
+frame is decoded a little earlier than that lost it, and with it the whole segment: the film
+went on at the next segment's key frame, after the time asked for, and in the last segment it
+ended. When the seek goes to a segment's start, its first key frame is now taken whatever its
+time.
+
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2911,6 +2911,7 @@
+     int stream_subdemuxer_index;
+     int64_t first_timestamp, seek_timestamp, duration;
+     int64_t seq_no, seg_start_ts;
++    int to_segment = 0;
+ 
+     if ((flags & AVSEEK_FLAG_BYTE) || (c->ctx->ctx_flags & AVFMTCTX_UNSEEKABLE))
+         return AVERROR(ENOSYS);
+@@ -2949,6 +2950,7 @@
+         /* Seeking to start of segment ensures we seek to a keyframe located
+          * before the given timestamp. */
+         seek_timestamp = seg_start_ts;
++        to_segment = 1;
+     }
+ 
+     /* set segment now so we do not need to search again below */
+@@ -3011,6 +3013,11 @@
+         pls->last_seq_no = pls->cur_seq_no;
+     }
+ 
++    /* Kinora: the segment's first keyframe is the one to start at, also when it is earlier than
++     * the segment's start, which is only the sum of the playlist's rounded durations */
++    if (to_segment)
++        seek_pls->seek_timestamp = INT64_MIN / 2;
++
+     c->cur_timestamp = seek_timestamp;
+ 
+     return 0;

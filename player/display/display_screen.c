@@ -32,7 +32,6 @@
 
 #define COOL_TIME 25000        /* microseconds a part off the display may still be read: one refresh at 50 Hz, with margin */
 #define FLIPPER_STACK 8192
-#define PITCH_PIXELS 32u       /* the converter writes rows of whole groups of this many pixels */
 #define BYTES_ALIGNED 3u       /* a part's address has these bits clear */
 #define FOOT_TIME 200000       /* microseconds after which the front's rows are read again, and carried to the other parts if changed */
 
@@ -156,36 +155,57 @@ static void flip_wait(struct display *display)
 }
 
 /**
+ * bitmap_writable() - Whether the decoder can write the screen's bitmap: in the card's memory, its rows whole groups of
+ * DISPLAY_ROW_GROUP pixels, its address on a long word.
+ * @display: the display, its bitmap found
+ * @bitmap:  the screen's bitmap
+ * @refusal: gets why not
+ *
+ * Return: TRUE, or FALSE with the reason noted.
+ */
+static BOOL bitmap_writable(const struct display *display, struct BitMap *bitmap, struct display_refusal *refusal)
+{
+	ULONG pixel_bytes = p96GetBitMapAttr(bitmap, P96BMA_BYTESPERPIXEL);
+	ULONG row_pixels = pixel_bytes != 0 ? (ULONG)display->bitmap.BytesPerRow / pixel_bytes : 0;
+	if (p96GetBitMapAttr(bitmap, P96BMA_ISONBOARD) == 0)
+		return display_refuse(refusal, REFUSAL_OFF_CARD, 0);
+	if (row_pixels == 0 || row_pixels % DISPLAY_ROW_GROUP != 0)
+		return display_refuse(refusal, REFUSAL_ROWS, (LONG)row_pixels);
+	if (((ULONG)display->bitmap.Memory & BYTES_ALIGNED) != 0)
+		return display_refuse(refusal, REFUSAL_ADDRESS, (LONG)display->bitmap.Memory);
+	return TRUE;
+}
+
+/**
  * screen_open() - Find the screen's bitmap and start the flipper.
  * @display: the display, its place set
+ * @refusal: gets why the screen is refused
  *
- * The bitmap must be in the card's memory, its rows whole groups of 32
- * pixels, and at least one of the place's heights tall.  A flipper that
- * does not start refuses the screen: the engine scrolling for itself waits
- * in ScrollVPort() and drops pictures (docs/architecture.md 7.1).
+ * The decoder must be able to write the bitmap (bitmap_writable()), and it
+ * must be at least one of the place's heights tall.  A flipper that does not
+ * start refuses the screen: the engine scrolling for itself waits in
+ * ScrollVPort() and drops pictures (docs/architecture.md 7.1).
  *
  * Return: TRUE, FALSE for a bitmap the decoder cannot write or no flipper;
  * display_close() then frees what was made.
  */
-BOOL screen_open(struct display *display)
+BOOL screen_open(struct display *display, struct display_refusal *refusal)
 {
 	struct BitMap *bitmap = display->place.screen->RastPort.BitMap;
 	LONG lock = p96LockBitMap(bitmap, (UBYTE *)&display->bitmap, sizeof(display->bitmap));
 	if (lock == 0)
-		return FALSE;
+		return display_refuse(refusal, REFUSAL_NO_LOCK, 0);
 	p96UnlockBitMap(bitmap, lock); /* a shown bitmap stays where it is */
 
-	ULONG pixel_bytes = p96GetBitMapAttr(bitmap, P96BMA_BYTESPERPIXEL);
-	BOOL in_card = p96GetBitMapAttr(bitmap, P96BMA_ISONBOARD) != 0;
-	BOOL aligned = pixel_bytes != 0 && ((ULONG)display->bitmap.BytesPerRow / pixel_bytes) % PITCH_PIXELS == 0 &&
-	               ((ULONG)display->bitmap.Memory & BYTES_ALIGNED) == 0;
-	if (!in_card || !aligned || display->place.height <= 0)
+	if (!bitmap_writable(display, bitmap, refusal))
 		return FALSE;
+	if (display->place.height <= 0)
+		return display_refuse(refusal, REFUSAL_TOO_SMALL, 0);
 	display->part_count = (ULONG)display->place.screen->Height / part_rows(display);
 	if (display->part_count > DISPLAY_PARTS)
 		display->part_count = DISPLAY_PARTS;
 	if (display->part_count == 0)
-		return FALSE;
+		return display_refuse(refusal, REFUSAL_TOO_SMALL, 0);
 	if (foot_bytes(display) != 0)
 		display->foot_fresh = AllocVec(foot_bytes(display), MEMF_ANY); /* without it the front's rows show in the first part only */
 
@@ -195,7 +215,7 @@ BOOL screen_open(struct display *display)
 	                                     NP_Priority, (ULONG)(LONG)(display->task->tc_Node.ln_Pri + 1),
 	                                     NP_StackSize, FLIPPER_STACK,
 	                                     TAG_DONE);
-	return display->flipper != NULL;
+	return display->flipper != NULL || display_refuse(refusal, REFUSAL_NO_FLIPPER, 0);
 }
 
 /**
@@ -214,37 +234,90 @@ void screen_close(struct display *display)
 }
 
 /**
- * screen_attach() - Have the decoder write its pictures into the bitmap's parts.
- * @display: the display, its session and format set
+ * parts_import() - Import each part as one of the decoder's output frames, which knows its part's number.
+ * @display: the display, the decoder told the parts' size and format
+ * @refusal: gets why the decoder did not take them
  *
- * The picture's place in a part is worked out here, centred, in the shape
- * it is to be shown in.  Each part is imported as one of the decoder's
- * output frames and knows its number.  The part on display stays ours; the
- * others go to the decoder to be written.  With one part only there is
- * nothing to scroll between: it is shown while it is written.
+ * The parts imported before one the decoder did not take go to it, to be let go of with the frames it has when it is
+ * told the next place.
  *
- * Return: TRUE, FALSE when the decoder refused the bitmap.
+ * Return: TRUE, or FALSE with the reason noted.
  */
-BOOL screen_attach(struct display *display)
+static BOOL parts_import(struct display *display, struct display_refusal *refusal)
 {
 	ULONG pitch = (ULONG)display->bitmap.BytesPerRow;
-	struct VCRect picture;
-	if (display->place.width <= 0 || display->place.height <= 0 ||
-	    !shape_fit(display, (ULONG)display->place.width, (ULONG)display->place.height, &picture))
-		return FALSE;
-	if (VC_SetAttrsTags(display->session, VCA_OutputFormat, display->format, VCA_OutputWidth, (ULONG)display->place.width,
-	                    VCA_OutputHeight, (ULONG)display->place.height, VCA_OutputPitch, pitch, VCA_DestRect, (ULONG)&picture,
-	                    TAG_DONE) != 0)
-		return FALSE;
-
 	for (ULONG part = 0; part < display->part_count; part++)
 	{
 		UBYTE *memory = (UBYTE *)display->bitmap.Memory + part * pitch * part_rows(display);
 		display->part_frames[part] = VC_ImportFrame(display->session, VCS_Output, memory);
 		if (display->part_frames[part] == NULL)
-			return FALSE;
+		{
+			while (part-- > 0)
+			{
+				VC_ReleaseFrame(display->session, display->part_frames[part]);
+				display->part_frames[part] = NULL;
+			}
+			return display_refuse(refusal, REFUSAL_FRAMES, 0);
+		}
 		display->part_frames[part]->UserData = (APTR)part;
 	}
+	return TRUE;
+}
+
+/**
+ * output_refused() - Note why the decoder did not take the screen's size, rows and format as what it writes.
+ * @refusal: gets why
+ * @error:   what VC_SetAttrsTags() answered: a VCERR_*
+ *
+ * A tag it rejects, or one it cannot do, is a screen it does not write; the
+ * two memories have reasons of their own, and any other error keeps its
+ * number for a report.
+ *
+ * Return: FALSE.
+ */
+static BOOL output_refused(struct display_refusal *refusal, LONG error)
+{
+	switch (error)
+	{
+	case VCERR_BADPARAM:
+	case VCERR_UNSUPPORTED:
+		return display_refuse(refusal, REFUSAL_OUTPUT, 0);
+	case VCERR_DEVMEM:
+		return display_refuse(refusal, REFUSAL_DECODER_MEMORY, 0);
+	case VCERR_NOMEM:
+		return display_refuse(refusal, REFUSAL_NO_MEMORY, 0);
+	default:
+		return display_refuse(refusal, REFUSAL_DECODER_ERROR, error);
+	}
+}
+
+/**
+ * screen_attach() - Have the decoder write its pictures into the bitmap's parts.
+ * @display: the display, its session and format set
+ * @refusal: gets why the screen is refused
+ *
+ * The picture's place in a part is worked out here, centred, in the shape
+ * it is to be shown in.  Each part is imported as one of the decoder's
+ * output frames (parts_import()).  The part on display stays ours; the
+ * others go to the decoder to be written.  With one part only there is
+ * nothing to scroll between: it is shown while it is written.
+ *
+ * Return: TRUE, FALSE when the decoder refused the bitmap.
+ */
+BOOL screen_attach(struct display *display, struct display_refusal *refusal)
+{
+	struct VCRect picture;
+	if (display->place.width <= 0 || display->place.height <= 0 ||
+	    !shape_fit(display, (ULONG)display->place.width, (ULONG)display->place.height, &picture))
+		return display_refuse(refusal, REFUSAL_TOO_SMALL, 0);
+	LONG error = VC_SetAttrsTags(display->session, VCA_OutputFormat, display->format, VCA_OutputWidth,
+	                             (ULONG)display->place.width, VCA_OutputHeight, (ULONG)display->place.height,
+	                             VCA_OutputPitch, (ULONG)display->bitmap.BytesPerRow, VCA_DestRect, (ULONG)&picture,
+	                             TAG_DONE);
+	if (error != 0)
+		return output_refused(refusal, error);
+	if (!parts_import(display, refusal))
+		return FALSE;
 	/* the decoder gets every part but the one on display, which it would otherwise write while it is seen; with one
 	   part only it gets that one too, or it would have none to write */
 	BOOL keep_shown = display->part_count > 1;

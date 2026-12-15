@@ -40,7 +40,43 @@
 #define PICTURE_HEADER_BYTES 2     /* the picture header's bytes read after its start code */
 #define PICTURE_TYPE_SHIFT 3       /* its coding type: bits 5 to 3 of the second of them */
 #define PICTURE_TYPE_MASK 7u
+#define ORDER_HELD_MOST 16u        /* the packets of a run an order holds; a longer run keeps the file's times */
 #define NVOP_BYTES_MOST 19         /* an MPEG-4 packet this small holds a picture not coded (mpeg4_unpack_bframes's rule) */
+
+/* What an MPEG video packet holds: its first picture's coding type */
+enum picture_kind
+{
+	PICTURE_NONE,          /* no picture: headers alone, or a picture not coded */
+	PICTURE_INTRA,         /* an I-picture: decoding can start here */
+	PICTURE_PREDICTED,     /* a P- or S-picture: a reference too */
+	PICTURE_BIDIRECTIONAL, /* a B-picture */
+};
+
+/* Where an order stands since the open or the last move */
+enum order_start
+{
+	ORDER_BEFORE_INTRA, /* waiting for an I-picture: what comes before it is dropped */
+	ORDER_AFTER_INTRA,  /* the I-picture came: B-pictures are dropped up to the next reference, as they need two */
+	ORDER_FLOWING,      /* everything passes */
+};
+
+/* A packet an order holds */
+struct order_entry
+{
+	AVPacket *packet;       /* the packet */
+	enum picture_kind kind; /* what it holds */
+	BOOL passes;            /* it goes to the caller; FALSE for a dropped B-picture, kept to time its run */
+};
+
+/* One MPEG video stream's pictures on their way: a reference and what follows it held until their times are settled */
+struct order
+{
+	enum AVCodecID codec;                    /* MPEG-1, MPEG-2 or MPEG-4 Part 2 video */
+	struct order_entry held[ORDER_HELD_MOST]; /* in decode order: the ready packets, then the run, a reference first */
+	unsigned int count;                      /* how many are held */
+	unsigned int ready;                      /* of them, from the first, those whose times are settled */
+	enum order_start start;                  /* how far the stream is since the open or the last move */
+};
 
 /* A VOP's coding types (0 I, 1 P, 2 B, 3 S) and a picture's (1 I, 2 P, 3 B, 4 D, DC-only intra) as kinds */
 static const enum picture_kind vop_kinds[] = {

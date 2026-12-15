@@ -1,0 +1,22 @@
+Kinora: an AAC frame's length, said by the parser (docs/architecture.md, section 4)
+
+In ADTS a frame of HE-AAC has a header with half its sample rate and half its samples, so
+FFmpeg's parser gives neither and leaves them to avformat_find_stream_info(), which learns them
+by decoding. demuxer.library's FFmpeg has parsers and no decoders, so no frame had a length, and
+only the frames the file itself gives a time had one: none of an AAC file or radio, which could
+not be moved in either, and every seventh or so of a transport stream. The length in seconds is
+right in either case, and the parser now gives it, as it does for AC-3.
+
+--- a/libavcodec/aac_ac3_parser.c
++++ b/libavcodec/aac_ac3_parser.c
+@@ -154,6 +154,10 @@
+ 
+             if (avctx->profile == AV_PROFILE_UNKNOWN)
+                 avctx->profile = hdr.object_type - 1;
++            /* Kinora: a frame's length is right even so, as HE-AAC's header has half the rate and half
++             * the samples, and it times the frames the file gives no time */
++            avctx->sample_rate = hdr.sample_rate;
++            s1->duration = hdr.samples;
+             /* ADTS does not support USAC */
+             s1->key_frame = 1;
+             bit_rate = hdr.bit_rate;

@@ -7,56 +7,11 @@
 #include <libraries/demuxer.h>
 
 #include "subtitles_private.h"
+#include "utf8.h"
 
 #define ASS_FIELDS_BEFORE_TEXT 8u /* the commas before an ASS event's text in a Matroska packet */
-#define MOVTEXT_LENGTH_BYTES 2u   /* an MP4 timed text sample starts with its text's length */
-#define UTF8_BYTES_MOST 4u        /* the longest a character is in UTF-8 */
+#define MOVTEXT_LENGTH_BYTES 2u   /* an MP4 timed text sample starts with its text's length, high byte first */
 #define ASCII_LOWER_CASE 0x20u    /* set in an ASCII letter makes it lower case; '/' has it already */
-
-/*
- * UTF-8: a character is a lead byte and up to three follow bytes.  The lead
- * starts with as many ones as the sequence has bytes, then a zero (none for
- * one byte alone); each follow byte is 10xxxxxx.  The character's bits fill
- * the x's, the highest in the lead.
- */
-#define UTF8_FOLLOW_BITS 6u   /* the character's bits in a follow byte */
-#define UTF8_FOLLOW_MASK 0x3fu /* which bits of it they are */
-#define UTF8_FOLLOW_TAG 0x80u  /* the 10 a follow byte starts with */
-#define UTF8_TAG_MASK 0xc0u    /* the two bits that hold it */
-
-/* The lead's ones, by the follow bytes behind it: 0xxxxxxx, 110xxxxx, 1110xxxx, 11110xxx */
-static const UBYTE utf8_leads[UTF8_BYTES_MOST] = {0x00, 0xc0, 0xe0, 0xf0};
-
-/* The first character that takes each number of follow bytes */
-static const ULONG utf8_firsts[UTF8_BYTES_MOST] = {0x0, 0x80, 0x800, 0x10000};
-
-/**
- * utf8_next() - Take the next character of UTF-8 text.
- * @from:   the text
- * @length: its bytes, at least one
- * @code:   gets the character
- *
- * Return: the bytes taken; a broken sequence is taken as one byte of Latin-1.
- */
-ULONG utf8_next(const UBYTE *from, ULONG length, ULONG *code)
-{
-	UBYTE first = from[0];
-	ULONG more = UTF8_BYTES_MOST - 1;
-	while (more > 0 && first < utf8_leads[more])
-		more--;
-	*code = first;
-	if (more == 0 || more >= length)
-		return 1;
-	ULONG value = first & (UTF8_FOLLOW_MASK >> more); /* the lead's x's */
-	for (ULONG i = 1; i <= more; i++)
-	{
-		if ((from[i] & UTF8_TAG_MASK) != UTF8_FOLLOW_TAG)
-			return 1;
-		value = value << UTF8_FOLLOW_BITS | (from[i] & UTF8_FOLLOW_MASK);
-	}
-	*code = value;
-	return more + 1;
-}
 
 /**
  * bracket_skip() - Step over markup between two brackets, if it starts here.
@@ -78,40 +33,50 @@ static ULONG bracket_skip(const UBYTE *from, ULONG length, UBYTE open, UBYTE clo
 }
 
 /**
- * text_start() - Where a packet's text begins.
- * @from:   the packet
- * @length: its bytes
- * @codec:  DMXS_*
+ * ass_text() - The text of an ASS event, which stands behind the event's other fields.
+ * @event: the event, as a Matroska packet holds it
  *
- * Return: the offset: behind an ASS event's first fields, behind MP4 timed text's length, else 0.
+ * Return: the text; all of the event when it has fewer fields than an event must.
  */
-static ULONG text_start(const UBYTE *from, ULONG length, ULONG codec)
+static struct text_span ass_text(const struct text_span *event)
 {
-	if (codec == DMXS_MovText)
-		return length >= MOVTEXT_LENGTH_BYTES ? MOVTEXT_LENGTH_BYTES : length;
-	if (codec != DMXS_ASS)
-		return 0;
-	ULONG commas = 0, offset = 0;
-	while (offset < length && commas < ASS_FIELDS_BEFORE_TEXT)
-		if (from[offset++] == ',')
-			commas++;
-	return commas == ASS_FIELDS_BEFORE_TEXT ? offset : 0;
+	ULONG commas = 0;
+	for (size_t offset = 0; offset < event->length; offset++)
+		if (event->start[offset] == ',' && ++commas == ASS_FIELDS_BEFORE_TEXT)
+			return (struct text_span){.start = event->start + offset + 1, .length = event->length - offset - 1};
+	return *event;
 }
 
 /**
- * movtext_length() - The bytes of an MP4 timed text sample that are its text, with the length before it.
- * @text:   the sample
- * @length: its bytes
- * @codec:  DMXS_*
+ * movtext_text() - The text of an MP4 timed text sample: its length, the text, and records of its style behind it.
+ * @sample: the sample
  *
- * Return: @length for other kinds; for timed text, where the text ends and the style records begin.
+ * Return: the text; what there is of it when the sample is shorter than it says.
  */
-static ULONG movtext_length(const UBYTE *text, ULONG length, ULONG codec)
+static struct text_span movtext_text(const struct text_span *sample)
 {
-	if (codec != DMXS_MovText || length < MOVTEXT_LENGTH_BYTES)
-		return length;
-	ULONG said = (ULONG)text[0] << 8 | text[1];
-	return said < length - MOVTEXT_LENGTH_BYTES ? said + MOVTEXT_LENGTH_BYTES : length;
+	if (sample->length < MOVTEXT_LENGTH_BYTES)
+		return (struct text_span){.start = sample->start, .length = 0};
+	const UBYTE *bytes = (const UBYTE *)sample->start;
+	ULONG said = (ULONG)bytes[0] << 8 | bytes[1];
+	ULONG there = sample->length - MOVTEXT_LENGTH_BYTES;
+	return (struct text_span){.start = sample->start + MOVTEXT_LENGTH_BYTES, .length = said < there ? said : there};
+}
+
+/**
+ * text_of() - The text of a cue, without what its kind of stream puts around it.
+ * @from:  the packet, or the cue's part of a SubRip file
+ * @codec: DMXS_*
+ *
+ * Return: the text.
+ */
+static struct text_span text_of(const struct text_span *from, ULONG codec)
+{
+	if (codec == DMXS_ASS)
+		return ass_text(from);
+	if (codec == DMXS_MovText)
+		return movtext_text(from);
+	return *from;
 }
 
 /**
@@ -264,11 +229,11 @@ static BOOL line_break_here(const UBYTE *from, ULONG length)
 }
 
 /**
- * text_trim() - End a plain text behind its last character that shows.
+ * plain_end() - End a plain text behind its last character that shows.
  * @plain: the text
  * @used:  its characters so far
  */
-static void text_trim(char *plain, ULONG used)
+static void plain_end(char *plain, ULONG used)
 {
 	while (used != 0 && (plain[used - 1] == '\n' || plain[used - 1] == ' '))
 		used--;
@@ -276,54 +241,33 @@ static void text_trim(char *plain, ULONG used)
 }
 
 /**
- * utf8_put() - Write a character as UTF-8.
- * @to:   where to; UTF8_BYTES_MOST bytes are free there
- * @code: the character
- *
- * Return: the bytes written.
+ * cue_text_plain() - Make a cue's text plain.
+ * @plain: gets the text: sound UTF-8, newlines between its lines, MARK_* for the markup that is honoured, cut to fit
+ * @room:  its bytes
+ * @from:  the text as the file or the packet holds it, in UTF-8 or ISO-8859-1
+ * @codec: DMXS_*: what stands around the text, and what kind of markup it may hold
  */
-static ULONG utf8_put(char *to, ULONG code)
+void cue_text_plain(char *plain, ULONG room, const struct text_span *from, ULONG codec)
 {
-	ULONG more = 0; /* the follow bytes it takes */
-	while (more + 1 < UTF8_BYTES_MOST && code >= utf8_firsts[more + 1])
-		more++;
-	/* the lead: its ones and zero, then the character's bits above those the follow bytes carry */
-	to[0] = (char)(utf8_leads[more] | code >> (UTF8_FOLLOW_BITS * more));
-	/* the follow bytes: each its 10, then the next six bits, from the highest down */
-	for (ULONG i = 1; i <= more; i++)
-		to[i] = (char)(UTF8_FOLLOW_TAG | (code >> (UTF8_FOLLOW_BITS * (more - i)) & UTF8_FOLLOW_MASK));
-	return more + 1;
-}
-
-/**
- * text_plain() - Make a cue's text plain.
- * @plain:  gets the text: sound UTF-8, newlines between its lines, MARK_* for the markup that is honoured, cut to fit
- * @room:   its bytes
- * @from:   the text as the file holds it: UTF-8, or Latin-1, whose bytes are no sound UTF-8 and are taken one by one
- * @length: its bytes
- * @codec:  DMXS_*: what kind of markup it may hold
- */
-void text_plain(char *plain, ULONG room, const char *from, ULONG length, ULONG codec)
-{
-	const UBYTE *text = (const UBYTE *)from;
-	ULONG offset = text_start(text, length, codec), used = 0;
-	length = movtext_length(text, length, codec);
-	while (offset < length && text[offset] != 0 && used + UTF8_BYTES_MOST < room)
+	const struct text_span span = text_of(from, codec);
+	const UBYTE *text = (const UBYTE *)span.start;
+	ULONG offset = 0, used = 0;
+	while (offset < span.length && text[offset] != 0 && used + UTF8_BYTES_MOST < room)
 	{
-		ULONG code = '\n';
-		ULONG skip = markup_skip(text + offset, length - offset);
+		uint32_t code = '\n';
+		ULONG skip = markup_skip(text + offset, span.length - offset);
 		if (skip != 0)
 		{
 			used += marks_put(text + offset, skip, plain + used, room - used - UTF8_BYTES_MOST);
 			offset += skip;
 			continue;
 		}
-		if (line_break_here(text + offset, length - offset))
+		if (line_break_here(text + offset, span.length - offset))
 			offset += 2;
 		else
-			offset += utf8_next(text + offset, length - offset, &code);
+			offset += utf8_next(span.start + offset, span.length - offset, &code);
 		if (code != '\r' && (code > MARK_LAST || code == '\n'))
 			used += utf8_put(plain + used, code);
 	}
-	text_trim(plain, used);
+	plain_end(plain, used);
 }

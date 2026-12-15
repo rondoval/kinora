@@ -15,11 +15,9 @@
 #include <proto/exec.h>
 
 #include <amiga_library.h>
-#include <libavutil/mem.h>
 
 #include "codec_private.h"
 
-#define MICROSECONDS_PER_SECOND 1000000
 #define EVENTS_ROOM 16u /* items beside packets and frames: stream infos, ends, an error */
 
 static struct SignalSemaphore sessions_lock; /* the list of sessions and the totals of closed ones */
@@ -172,74 +170,6 @@ static LONG packets_make(struct session *session, const struct VCSessionParams *
 }
 
 /**
- * extradata_copy() - Give the decoder its own copy of the codec's configuration.
- * @decoder: the decoder, not yet open
- * @params:  the session's parameters
- *
- * Return: TRUE, FALSE without memory.
- */
-static BOOL extradata_copy(AVCodecContext *decoder, const struct VCSessionParams *params)
-{
-	if (params->ExtradataSize == 0 || params->Extradata == NULL)
-		return TRUE;
-	decoder->extradata = av_mallocz(params->ExtradataSize + AV_INPUT_BUFFER_PADDING_SIZE);
-	if (decoder->extradata == NULL)
-		return FALSE;
-	memcpy(decoder->extradata, params->Extradata, params->ExtradataSize);
-	decoder->extradata_size = (int)params->ExtradataSize;
-	return TRUE;
-}
-
-/**
- * ffmpeg_tag() - A FourCC as FFmpeg keeps one: the first character in the low byte.
- * @tag: VC_FOURCC(), the first character in the top byte
- *
- * Return: FFmpeg's codec_tag.
- */
-static unsigned int ffmpeg_tag(ULONG tag)
-{
-	return (unsigned int)(((tag >> 24) & 0xffu) | ((tag >> 8) & 0xff00u) | ((tag << 8) & 0xff0000u) | ((tag << 24) & 0xff000000u));
-}
-
-/**
- * decoder_make() - FFmpeg's decoder for a session, open, and its parser where one is needed.
- * @session: the session
- * @codec:   FFmpeg's decoder
- * @params:  the session's parameters
- *
- * The container's FourCC goes to FFmpeg as the codec tag, which picks bug workarounds and the
- * IDCT (Xvid's for XVID); its size goes as the picture's, which MS-MPEG4 streams do not carry.
- * Times are microseconds.  FFmpeg's lock is held.
- *
- * Return: 0, VCERR_NOMEM or VCERR_UNSUPPORTED.
- */
-static LONG decoder_make(struct session *session, const AVCodec *codec, const struct VCSessionParams *params)
-{
-	AVCodecContext *decoder = avcodec_alloc_context3(codec);
-	session->decoder = decoder;
-	session->picture = av_packet_alloc();
-	session->decoded = av_frame_alloc();
-	if (decoder == NULL || session->picture == NULL || session->decoded == NULL || !extradata_copy(decoder, params))
-		return VCERR_NOMEM;
-	decoder->opaque = session;
-	decoder->get_buffer2 = frames_get_buffer;
-	decoder->thread_count = 1;
-	decoder->pkt_timebase = (AVRational){1, MICROSECONDS_PER_SECOND};
-	decoder->codec_tag = ffmpeg_tag(params->CodecTag);
-	decoder->width = (int)params->Width;
-	decoder->height = (int)params->Height;
-	if (avcodec_open2(decoder, codec, NULL) != 0)
-		return VCERR_UNSUPPORTED;
-	if (!params->Framed && table_parsed(params->Codec))
-	{
-		session->parser = av_parser_init((int)codec->id);
-		if (session->parser == NULL)
-			return VCERR_NOMEM;
-	}
-	return 0;
-}
-
-/**
  * session_free() - Free a session, whole or half made, FFmpeg's decoder gone and its process too.
  * @session: the session
  */
@@ -251,22 +181,6 @@ static void session_free(struct session *session)
 	FreeVec(session->packet);
 	FreeVec(session->items.item);
 	FreeVec(session);
-}
-
-/**
- * decoder_free() - Close FFmpeg's decoder and its parser; FFmpeg's lock is held.
- * @session: the session
- *
- * Every reference FFmpeg holds to a frame goes, so the frames are FFmpeg's no more.
- */
-static void decoder_free(struct session *session)
-{
-	if (session->parser != NULL)
-		av_parser_close(session->parser);
-	session->parser = NULL;
-	av_frame_free(&session->decoded);
-	av_packet_free(&session->picture);
-	avcodec_free_context(&session->decoder);
 }
 
 /**
@@ -348,10 +262,7 @@ struct session *session_open(const struct VCSessionParams *params, LONG *error)
 
 	volatile LONG why = VCERR_UNSUPPORTED; /* set after setjmp(), read after a longjmp() */
 	if (FFMPEG_ENTER())
-	{
-		const AVCodec *codec = table_decoder(params->Codec, params->CodecTag);
-		why = codec != NULL ? decoder_make(session, codec, params) : VCERR_UNSUPPORTED;
-	}
+		why = decoder_make(session, params);
 	ffmpeg_leave();
 	if (why == 0)
 		why = process_start(session);

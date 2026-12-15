@@ -5,7 +5,8 @@ under Emu68, in the style of Media Player Classic: one window, the picture
 above simple playback controls, everything else in the menus. The Pi's
 VideoCore decodes H.264 and H.265, the 68k the older codecs; the sound plays
 through AHI, and text subtitles are drawn into the picture. Films play in the
-window or full screen.
+window or full screen, from a disk or over the network, internet radio and
+HLS streams too.
 
 
 INSTALLING
@@ -52,6 +53,9 @@ WHAT IT NEEDS
     https://github.com/rondoval/emu68-driver-stack
   * Picasso96 with VideoCore.card.
   * AHI.
+  * For films over the network: a TCP/IP stack, and AmiSSL 6.1 or later
+    (https://github.com/jens-maus/amissl, also on Aminet), for plain HTTP
+    too.
 
 For full screen, give the graphics card 32 MB with this line in config.txt
 on the Pi's boot partition, then restart the Pi (Ctrl-Amiga-Amiga, or off
@@ -80,11 +84,17 @@ WHAT IT PLAYS
                Microsoft ADPCM; A-law and mu-law
   Subtitles    SubRip, ASS/SSA and MP4 timed text inside the film; a SubRip
                file (.srt) beside it or opened by hand
+  Sound files  MP3 (.mp3), AAC (.aac), Ogg Vorbis and Opus (.ogg, .oga,
+               .opus), FLAC (.flac)
+  Playlists    .pls, .m3u and .m3u8 files: their films go into the playlist
+  Network      films over http:// and https://, internet radio (Icecast,
+               SHOUTcast, and the .pls and .m3u links stations give), HLS
+               streams (.m3u8), recorded and live
 
 Not played: other video codecs (VP8, VP9, AV1, VC-1), picture subtitles
 (Blu-ray PGS, DVD VobSub, DVB), a DVD's menus (its .vob files play one at a
-time), and anything over the network. H.264 with B-pictures in AVI, which is
-rare, comes out of order.
+time), and, over the network, encrypted HLS, DASH and RTSP. H.264 with
+B-pictures in AVI, which is rare, comes out of order.
 
 The codecs the 68k decodes take much of the processor: films of DVD size keep
 up, larger ones may not. Then Kinora skips pictures and the sound goes on.
@@ -104,7 +114,25 @@ Start Kinora from its icon, or from a shell with films to play:
 
 Drop films on the window or on the icon, or open them from the Project menu;
 Project > Open recent plays one of the last five films. Project > Close empties
-the player and keeps the playlist.
+the player and keeps the playlist. A playlist file (.pls, .m3u, .m3u8) puts its
+films in the playlist. Project > About... says Kinora's version and its
+libraries'.
+
+A recent film closed on its way keeps its place: opened again, Kinora asks
+whether to go on from there or start it from the beginning. A film that played
+to its end, or was closed in its first or last ten seconds, starts from the
+beginning without asking.
+
+Project > Open URL... (U with the right Amiga key) opens a film over the
+network. A user and password in the address (http://user:password@host/...)
+are sent to that server, and such a film is never kept among the recent ones.
+A film over the network is read ahead by ten seconds; when the network falls
+behind, the status line says "Buffering" and the picture stands until three
+seconds are read ahead again. A stream with no end shows "live" for its length
+and cannot be moved in. Internet radio plays the same way: open a station's
+address or its .pls or .m3u link. The window's title then shows the station
+and the song playing. An HLS stream plays at the best picture size the Pi
+decodes that is no larger than the full screen; the statistics say which.
 
 The playlist window (Playlist > Show the playlist..., or L) lists the films, the
 one playing marked. A double click or Return plays a film, Del takes it out, Up
@@ -137,12 +165,21 @@ out right.
 
 Project > Settings... opens the settings:
 
-  Sound          the AHI unit, and whether to share it with other programs
+  Sound          the AHI unit, and whether to share it with other programs;
+                 the audio track's languages preferred, best first
+                 ("pol, eng")
   Subtitles      the font file (the Kinora's button goes back to Kinora's
                  own), the size (50 to 200 %), the distance from the picture's
-                 foot (0 to 30 % of its height)
+                 foot (0 to 30 % of its height); the languages preferred,
+                 which shows the film's subtitles in the first it has (with
+                 none, subtitles stay off unless a .srt file lies beside the
+                 film)
   Full screen    the Workbench's screen mode, or one of the modes Kinora can
                  show in
+  Network        how far a film over the network is read ahead (2 to 60
+                 seconds), and whether a server's certificate that does not
+                 verify is accepted (an HTTPS server with a certificate of its
+                 own, as on a NAS)
 
 What you change shows at once; pause the film to judge the subtitles. Save
 keeps the settings for later runs, Cancel puts back the ones the window opened
@@ -191,6 +228,10 @@ FilmInfo tells what the libraries make of a film:
   FilmInfo film.mkv VIDEO  decodes the video as fast as it can and says
                            what came out and how long it took
 
+The film can be an http:// or https:// address (an address with "=" in it
+in quotes); READ 500 reads the first 500 packets of a stream with no end, and
+an HLS stream's picture sizes are listed, VARIANT n playing another.
+
 A decode goes through the whole film, which on the 68k takes as long as the
 film or longer: add PACKETS 500 for the first 500 packets. Ctrl-C stops it and
 prints what came out.
@@ -200,9 +241,27 @@ DRIVING IT FROM OTHER PROGRAMS
 ------------------------------
 
 Kinora's ARexx port is KINORA. Its commands: PLAY, PAUSE, STOP, SEEK <ms>,
-OPEN <file>, CLOSE, ADD <file>, NEXT, PREVIOUS, FULLSCREEN, SIZE <width>
-<height>, FONT <file>, SUBTITLES <file>, STATUS, STATISTICS, TRACKS, AUDIO,
-SUBTITLE, UNIT, VOLUME, ASPECT, DELAY, CHAPTERS, QUIT, and:
+CLOSE, ADD <file>, NEXT, PREVIOUS, FULLSCREEN, SIZE <width> <height>, FONT
+<file>, SUBTITLES <file>, STATUS, STATISTICS, TRACKS, AUDIO, SUBTITLE, UNIT,
+VOLUME, ASPECT, DELAY, CHAPTERS, QUIT, and:
+
+  OPEN <film>
+      plays a film, a file or an http:// or https:// address, in place of the
+      playlist, from its start (it never asks whether to go on where the film
+      was left); a playlist file's films in its place; answers once the film
+      is open: 0, or a negative number and why it did not open
+  TITLE
+      a radio's station and song as the window's title shows them: three
+      lines, how often the song changed, the station, the song
+  ABOUT
+      shows the About requester and answers its text: Kinora's version and
+      date, the libraries' versions
+  RESUME
+      where the recent films were left, in milliseconds, a line each in
+      RECENT's order (0 for the start)
+  AUDIOLANGUAGES [list|NONE], SUBTITLELANGUAGES [list|NONE]
+      the languages preferred, best first ("pol, eng"); set first with a
+      list, from the next film on
 
   PLAYLIST [SHOW|HIDE|CLEAR|REMOVE n|UP n|DOWN n]
       lists the films, the one playing marked *; shows or hides the playlist
@@ -225,13 +284,23 @@ LICENCES
 Kinora, audiocodec.library and FilmInfo are under the Mozilla Public License
 2.0 (Licenses/MPL-2.0).
 
-demuxer.library, audiocodec/ffmpegaudio.codec and videocodec/ffmpegvideo.codec
-contain FFmpeg and are under the GNU Lesser General Public License, version
-2.1 or later (Licenses/LGPL-2.1). FFmpeg is release n9.0.2 from
-https://ffmpeg.org, built without its GPL and non-free parts and with the
-three changes in Licenses/ffmpeg/, by the script there with the headers it
-forces in. The source of the three libraries' own code, and the profiles
-their builds use, are in Kinora's source repository.
+audiocodec/ffmpegaudio.codec and videocodec/ffmpegvideo.codec contain FFmpeg
+and are under the GNU Lesser General Public License, version 2.1 or later
+(Licenses/LGPL-2.1). demuxer.library contains FFmpeg too and is under the
+GNU Lesser General Public License, version 3 or later (Licenses/LGPL-3,
+additions to the GNU General Public License, version 3, Licenses/GPL-3): it
+also holds code under the Apache License 2.0, which version 3 admits and
+version 2.1 does not. FFmpeg is release n9.0.2 from https://ffmpeg.org,
+built without its GPL and non-free parts and with the changes in
+Licenses/ffmpeg/, by the script there with the headers it forces in.
+
+demuxer.library also contains libcurl (https://curl.se), under the curl
+licence (Licenses/curl), and calls AmiSSL, which it opens when a film over
+the network does. The stubs through which it calls AmiSSL, and what
+AmiSSL's and OpenSSL's headers put into it, come from the AmiSSL developer
+kit, under the Apache License 2.0 (Licenses/AmiSSL, with their notices).
+The source of the three libraries' own code, and the profiles their builds
+use, are in Kinora's source repository.
 
 Kinora contains FreeType, used under the FreeType License
 (Licenses/FreeType-FTL): portions of this software are copyright (c) 2026 The

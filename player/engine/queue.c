@@ -2,9 +2,18 @@
 /*
  * queue.c - compressed packets waiting for a decoder (queue.h).
  */
-#include <proto/demuxer.h>
-
 #include "queue.h"
+
+/**
+ * queue_full() - Whether a queue takes no more packets.
+ * @queue: the queue
+ *
+ * Return: TRUE when no place is left in it, or it holds QUEUE_BYTES.
+ */
+BOOL queue_full(const struct queue *queue)
+{
+	return queue->count == QUEUE_PACKETS || queue->bytes >= QUEUE_BYTES;
+}
 
 /**
  * queue_push() - Add a packet behind the others.
@@ -15,7 +24,7 @@
  */
 BOOL queue_push(struct queue *queue, const struct DMXPacket *packet)
 {
-	if (queue->count == QUEUE_PACKETS)
+	if (queue_full(queue))
 		return FALSE;
 	queue->packets[(queue->head + queue->count) % QUEUE_PACKETS] = *packet;
 	queue->count++;
@@ -61,16 +70,20 @@ VCTime queue_duration(const struct queue *queue)
 }
 
 /**
- * queue_flush() - Release every waiting packet.
- * @queue:  the queue
- * @source: the source the packets came from
+ * queue_empty() - Empty a queue, its packets' Private pointers given out to be released.
+ * @queue: the queue
+ * @into:  gets the pointers, room for every packet the queue holds
+ *
+ * Return: how many it held.
  */
-void queue_flush(struct queue *queue, struct DMXSource *source)
+ULONG queue_empty(struct queue *queue, APTR *into)
 {
-	while (queue->count != 0)
-	{
-		struct DMXPacket packet = queue->packets[queue->head];
-		queue_pop(queue); /* first: releasing a packet clears it, and its length is what the queue's bytes go down by */
-		DMX_ReleasePacket(source, &packet);
-	}
+	ULONG count = queue->count;
+	for (ULONG i = 0; i < count; i++)
+		into[i] = queue->packets[(queue->head + i) % QUEUE_PACKETS].Private;
+	queue->head = 0;
+	queue->count = 0;
+	queue->bytes = 0;
+	queue->dropped = FALSE;
+	return count;
 }

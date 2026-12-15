@@ -15,3 +15,6 @@
 [submodule "external/rpivid-codec"]
 	path = external/rpivid-codec
 	url = https://github.com/rondoval/rpivid-codec
+[submodule "external/curl"]
+	path = external/curl
+	url = https://github.com/curl/curl

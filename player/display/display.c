@@ -1,156 +1,53 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * display.c - a place for pictures: opened and closed, the pixel format to
- * decode to, the bars beside the picture made black, and each call sent to
- * the window's or the screen's way of showing (display.h).
+ * display.c - a place for pictures: opened and closed, the shape the picture
+ * is shown in, the bars beside it made black, and each call sent to the
+ * window's or the screen's way of showing (display.h).
  */
 #include <string.h>
 #include <exec/memory.h>
-#include <graphics/modeid.h>
 #include <proto/exec.h>
-#include <proto/Picasso96.h>
-#include <proto/videocodec.h>
 
 #include "display_private.h"
 
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
 #define START_STEP 4u /* the picture's left edge: on a whole long word of the frame in every pixel format, as VCA_DestRect wants */
 
-/* A pixel format the converter writes and Picasso96 shows */
-struct pixel_format
-{
-	RGBFTYPE p96; /* Picasso96's name */
-	ULONG format; /* VCF_* */
-	ULONG bytes;  /* of a pixel; all bytes 0 is black in each */
-};
-
-static const struct pixel_format pixel_formats[] = {
-    {RGBFB_R5G6B5PC, VCF_RGB16, 2}, {RGBFB_B8G8R8A8, VCF_BGRA32, 4}, {RGBFB_R8G8B8A8, VCF_RGBA32, 4},
-    {RGBFB_R8G8B8, VCF_RGB24, 3},   {RGBFB_B8G8R8, VCF_BGR24, 3},
-};
-
 /**
- * format_from_p96() - The picture format that is a Picasso96 pixel format.
- * @p96: the RGBFTYPE
+ * display_refuse() - Note why a screen does not take the pictures.
+ * @refusal: gets it
+ * @reason:  why
+ * @detail:  what the reason says of the screen (display_refusal.h), else 0
  *
- * Return: VCF_*, VCF_Unknown for one the converter does not write.
+ * Return: FALSE, for the caller to return.
  */
-static ULONG format_from_p96(RGBFTYPE p96)
+BOOL display_refuse(struct display_refusal *refusal, enum display_refusal_reason reason, LONG detail)
 {
-	for (ULONG i = 0; i < ARRAY_COUNT(pixel_formats); i++)
-		if (pixel_formats[i].p96 == p96)
-			return pixel_formats[i].format;
-	return VCF_Unknown;
-}
-
-/**
- * format_to_p96() - Picasso96's name for a picture format.
- * @format: VCF_*
- *
- * Return: the RGBFTYPE, RGBFB_NONE for one Picasso96 does not show.
- */
-RGBFTYPE format_to_p96(ULONG format)
-{
-	for (ULONG i = 0; i < ARRAY_COUNT(pixel_formats); i++)
-		if (pixel_formats[i].format == format)
-			return pixel_formats[i].p96;
-	return RGBFB_NONE;
-}
-
-/**
- * display_mode_usable() - Whether the full screen can be in a screen mode.
- * @mode: the mode's display ID
- *
- * Return: TRUE for a Picasso96 mode whose pixel format the converter writes;
- * FALSE for any other, and for one that does not exist (any more).
- */
-BOOL display_mode_usable(ULONG mode)
-{
-	return mode != (ULONG)INVALID_ID && p96GetModeIDAttr(mode, P96IDA_ISP96) &&
-	       format_from_p96((RGBFTYPE)p96GetModeIDAttr(mode, P96IDA_RGBFORMAT)) != VCF_Unknown;
-}
-
-/**
- * format_pick() - The best of pixel_formats[] that a mask holds, for a screen.
- * @mask:   VCF_MASK()s of the formats a session can write
- * @wanted: the screen's own format as VCF_*
- * @exact:  only the screen's own will do
- *
- * Return: the screen's own when the mask holds it; else, unless @exact, the first the mask holds; else VCF_Unknown.
- */
-static ULONG format_pick(ULONG mask, ULONG wanted, BOOL exact)
-{
-	if (wanted != VCF_Unknown && (mask & VCF_MASK(wanted)) != 0)
-		return wanted;
-	for (ULONG i = 0; !exact && i < ARRAY_COUNT(pixel_formats); i++)
-		if ((mask & VCF_MASK(pixel_formats[i].format)) != 0)
-			return pixel_formats[i].format;
-	return VCF_Unknown;
-}
-
-/**
- * format_bytes() - The bytes of a pixel in a picture format.
- * @format: VCF_*
- *
- * Return: the bytes, 0 for a format not in pixel_formats[].
- */
-static ULONG format_bytes(ULONG format)
-{
-	for (ULONG i = 0; i < ARRAY_COUNT(pixel_formats); i++)
-		if (pixel_formats[i].format == format)
-			return pixel_formats[i].bytes;
-	return 0;
-}
-
-/**
- * display_choose_format() - Choose the pixel format to ask a decoder session for.
- * @display: the place
- * @codec:   VCC_*: the stream's codec
- *
- * The bitmap's own format when the decoder or the converter behind it writes
- * it.  A window's box also takes another, which Picasso96 converts as it
- * copies: one the decoder writes itself before one the converter adds.  A
- * screen's bitmap takes its own only.
- *
- * Return: VCF_*, VCF_Unknown when no backend decodes the codec to a format that can be shown there.
- */
-ULONG display_choose_format(const struct display *display, ULONG codec)
-{
-	BOOL exact = display->place.screen != NULL;
-	struct BitMap *bitmap = exact ? display->place.screen->RastPort.BitMap : display->place.window->RPort->BitMap;
-	ULONG wanted = format_from_p96((RGBFTYPE)p96GetBitMapAttr(bitmap, P96BMA_RGBFORMAT));
-	struct VCCodecInfo row = {.Size = sizeof(row)};
-	for (ULONG index = 0; VC_QueryCodec(index, &row) == 0; index++, row.Size = sizeof(row))
-	{
-		if (row.Codec != codec || row.Kind != VCK_Decoder || (row.Flags & VCCF_Session) == 0)
-			continue;
-		ULONG chained = VC_HAS_FIELD(row.Size, struct VCCodecInfo, ChainOutputFormats) ? row.ChainOutputFormats : 0;
-		ULONG any = format_pick(row.OutputFormats | chained, wanted, exact);
-		ULONG own = format_pick(row.OutputFormats, wanted, exact);
-		if (any == wanted || own == VCF_Unknown)
-			own = any;
-		if (own != VCF_Unknown)
-			return own;
-	}
-	return VCF_Unknown;
+	*refusal = (struct display_refusal){.reason = reason, .detail = detail};
+	return FALSE;
 }
 
 /**
  * display_open() - Take a place into use.
- * @place:  the place; NULL, or one with neither a window nor a screen, is nowhere
- * @task:   the engine's task
- * @signal: what to signal it with when a picture has reached the screen
+ * @place:   the place; NULL, or one with neither a window nor a screen, is nowhere
+ * @task:    the engine's task
+ * @signal:  what to signal it with when a picture has reached the screen
+ * @refusal: gets why a screen is refused; left as it is otherwise
  *
  * Return: the display, NULL for nowhere, without memory, or for a screen whose bitmap the decoder cannot write or
  * whose flipper did not start.
  */
-struct display *display_open(const struct display_place *place, struct Task *task, ULONG signal)
+struct display *display_open(const struct display_place *place, struct Task *task, ULONG signal,
+                             struct display_refusal *refusal)
 {
 	if (place == NULL || (place->window == NULL && place->screen == NULL))
 		return NULL;
 	struct display *display = AllocVec(sizeof(*display), MEMF_PUBLIC | MEMF_CLEAR);
 	if (display == NULL)
+	{
+		if (place->screen != NULL)
+			display_refuse(refusal, REFUSAL_NO_MEMORY, 0);
 		return NULL;
+	}
 	display->place = *place;
 	display->task = task;
 	display->signal = signal;
@@ -158,7 +55,7 @@ struct display *display_open(const struct display_place *place, struct Task *tas
 	display->part_leaving = NO_PART;
 	display->part_cooling = NO_PART;
 	display->flip_to = NO_PART;
-	if (place->screen != NULL && !screen_open(display))
+	if (place->screen != NULL && !screen_open(display, refusal))
 	{
 		display_close(display);
 		return NULL;
@@ -270,13 +167,14 @@ BOOL shape_fit(const struct display *display, ULONG box_width, ULONG box_height,
  * @stream:  its stream's shape
  * @aspect:  the shape to show the picture in, width to height; Num 0 for the stream's own, DISPLAY_ASPECT_FILL to
  *           stretch it over the whole place
+ * @refusal: gets why a screen is refused; left as it is otherwise
  *
  * The decoder's output frames are replaced: pictures it gave before are gone.
  *
  * Return: TRUE, FALSE when there is no display, the place is too small or the decoder refused.
  */
 BOOL display_attach(struct display *display, struct VCSession *session, ULONG codec, const struct VCStreamInfo *stream,
-                    const struct VCRational *aspect)
+                    const struct VCRational *aspect, struct display_refusal *refusal)
 {
 	if (display == NULL)
 		return FALSE;
@@ -285,7 +183,13 @@ BOOL display_attach(struct display *display, struct VCSession *session, ULONG co
 	display->bars_black_count = 0; /* the decoder's frames are made anew */
 	display->format = display_choose_format(display, codec);
 	shape_set(display, stream, aspect);
-	BOOL attached = display->format != VCF_Unknown && (display->place.screen != NULL ? screen_attach(display) : window_attach(display));
+	BOOL attached;
+	if (display->place.screen == NULL)
+		attached = display->format != VCF_Unknown && window_attach(display);
+	else if (display->format == VCF_Unknown)
+		attached = display_refuse(refusal, REFUSAL_FORMAT, 0);
+	else
+		attached = screen_attach(display, refusal);
 	if (!attached)
 		display->session = NULL;
 	return attached;
@@ -371,7 +275,7 @@ void display_clear(struct display *display)
  */
 void display_rect_black(const struct VCFrame *frame, const struct VCRect *rect)
 {
-	ULONG bytes = format_bytes(frame->Format);
+	ULONG bytes = display_format_bytes(frame->Format);
 	LONG left = rect->X > 0 ? rect->X : 0;
 	LONG top = rect->Y > 0 ? rect->Y : 0;
 	LONG right = rect->X + rect->Width < (LONG)frame->Width ? rect->X + rect->Width : (LONG)frame->Width;

@@ -17,6 +17,10 @@
  * still for a few seconds the strip goes and the picture has the whole
  * screen again.
  *
+ * A screen Picasso96 does not open, or one the engine refuses, now or once
+ * the decoder knows the picture's size, is left: the picture stays in the
+ * window, and a requester says why (display_refusal.h).
+ *
  * The pointer itself shows only while the film stands still, the strip up
  * or not.  While the film plays the picture heights flip, and VideoCore.card
  * moves the view at once but the pointer only at the next blank: a pointer
@@ -24,7 +28,6 @@
  */
 #include <intuition/screens.h>
 #include <libraries/Picasso96.h>
-#include <classes/window.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
@@ -40,11 +43,11 @@
 static UWORD __chip blank_pointer[POINTER_WORDS]; /* the empty pointer: every pixel clear; in Chip RAM, as SetPointer() wants */
 
 /**
- * full_screen_place() - Where on the full screen the picture goes: all of it, or above the strip.
+ * screen_place() - Where on the full screen the picture goes: all of it, or above the strip.
  * @gui:   the front, the full screen open
  * @place: filled in; with the strip up, the picture's rows are rounded down to DISPLAY_EVEN_STEP and the rest are the foot
  */
-void full_screen_place(const struct gui *gui, struct display_place *place)
+static void screen_place(const struct gui *gui, struct display_place *place)
 {
 	*place = (struct display_place){.screen = gui->screen, .width = (LONG)gui->screen_width, .height = (LONG)gui->screen_height};
 	if (gui->strip.window == NULL)
@@ -52,6 +55,20 @@ void full_screen_place(const struct gui *gui, struct display_place *place)
 	ULONG above = gui->screen_height - (ULONG)gui->strip.window->Height;
 	place->height = (LONG)(above / DISPLAY_EVEN_STEP * DISPLAY_EVEN_STEP);
 	place->foot = (LONG)gui->screen_height - place->height;
+}
+
+/**
+ * picture_place() - Where the picture goes at the moment: on the full screen while there is one, else in the window's
+ * box.
+ * @gui:   the front
+ * @place: filled in
+ */
+void picture_place(struct gui *gui, struct display_place *place)
+{
+	if (gui->screen == NULL)
+		picture_box(gui, place);
+	else
+		screen_place(gui, place);
 }
 
 /**
@@ -63,7 +80,7 @@ void full_screen_place(const struct gui *gui, struct display_place *place)
 static LONG place_set(struct gui *gui)
 {
 	struct display_place place;
-	full_screen_place(gui, &place);
+	screen_place(gui, &place);
 	return engine_place(gui->engine, &place);
 }
 
@@ -158,20 +175,33 @@ ULONG full_screen_mode(const struct gui *gui)
 }
 
 /**
+ * full_screen_size() - The size of the full screen's mode.
+ * @gui:    the front, its window open
+ * @width:  gets its pixels
+ * @height: gets its rows
+ */
+void full_screen_size(const struct gui *gui, ULONG *width, ULONG *height)
+{
+	ULONG mode = full_screen_mode(gui);
+	*width = p96GetModeIDAttr(mode, P96IDA_WIDTH);
+	*height = p96GetModeIDAttr(mode, P96IDA_HEIGHT);
+}
+
+/**
  * full_screen_open() - Open a screen in its mode (full_screen_mode()), as many pictures tall as the card's memory allows.
- * @gui: the front
+ * @gui:     the front
+ * @refusal: gets why, when no screen or window opened
  *
  * The screen is black, and a borderless window on it takes the keys and the
  * pointer's moves; the pointer shows on it while the film stands still.
  *
  * Return: TRUE, FALSE when no screen or window opened.
  */
-static BOOL full_screen_open(struct gui *gui)
+static BOOL full_screen_open(struct gui *gui, struct display_refusal *refusal)
 {
 	ULONG mode = full_screen_mode(gui);
 	ULONG depth = p96GetModeIDAttr(mode, P96IDA_DEPTH);
-	gui->screen_width = p96GetModeIDAttr(mode, P96IDA_WIDTH);
-	gui->screen_height = p96GetModeIDAttr(mode, P96IDA_HEIGHT);
+	full_screen_size(gui, &gui->screen_width, &gui->screen_height);
 	for (ULONG parts = DISPLAY_PARTS; parts >= 1 && gui->screen == NULL; parts--)
 		gui->screen = p96OpenScreenTags(P96SA_DisplayID, mode,
 		                                P96SA_Width, gui->screen_width,
@@ -183,7 +213,10 @@ static BOOL full_screen_open(struct gui *gui)
 		                                P96SA_Title, (ULONG) "Kinora",
 		                                TAG_DONE);
 	if (gui->screen == NULL)
+	{
+		*refusal = (struct display_refusal){.reason = REFUSAL_NO_SCREEN};
 		return FALSE;
+	}
 	p96RectFill(&gui->screen->RastPort, 0, 0, (UWORD)(gui->screen->Width - 1), (UWORD)(gui->screen->Height - 1), 0);
 	gui->screen_window = OpenWindowTags(NULL,
 	                                    WA_CustomScreen, (ULONG)gui->screen,
@@ -199,9 +232,43 @@ static BOOL full_screen_open(struct gui *gui)
 	                                    WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS,
 	                                    TAG_DONE);
 	if (gui->screen_window == NULL)
+	{
+		*refusal = (struct display_refusal){.reason = REFUSAL_NO_MEMORY};
 		return FALSE;
+	}
 	pointer_set(gui, gui->screen_window);
 	return TRUE;
+}
+
+/**
+ * full_screen_leave() - Move the picture back into the window, and close the full screen.
+ * @gui: the front
+ *
+ * The engine is given the window before the screen closes.
+ */
+static void full_screen_leave(struct gui *gui)
+{
+	struct display_place place;
+	picture_box(gui, &place);
+	engine_place(gui->engine, &place);
+	full_screen_close(gui);
+}
+
+/**
+ * full_screen_refused() - Leave a full screen that does not take the pictures, and say why in a requester.
+ * @gui:     the front, its full screen's size set
+ * @refusal: why
+ *
+ * The reason is kept for ARexx FULLSCREEN (gui->screen_refused).
+ */
+static void full_screen_refused(struct gui *gui, const struct display_refusal *refusal)
+{
+	struct display_mode_size mode = {.width = gui->screen_width, .height = gui->screen_height,
+	                                 .depth = p96GetModeIDAttr(full_screen_mode(gui), P96IDA_DEPTH)};
+	full_screen_leave(gui);
+	display_refusal_write(refusal, &mode, gui->screen_refused, sizeof(gui->screen_refused));
+	if (gui->screen_refused[0] != 0)
+		refusal_tell(gui, gui->screen_refused);
 }
 
 /**
@@ -209,16 +276,41 @@ static BOOL full_screen_open(struct gui *gui)
  * @gui: the front
  *
  * The engine is given the new place before the old one closes.  A screen
- * the engine cannot write to is closed again and the picture stays in the window.
+ * that does not open, or that the engine refuses, is closed again: the
+ * picture stays in the window, and a requester says why.
  */
 void full_screen_toggle(struct gui *gui)
 {
-	if (gui->screen == NULL && full_screen_open(gui) && place_set(gui) == 0)
+	gui->screen_refused[0] = 0;
+	if (gui->screen != NULL)
+	{
+		full_screen_leave(gui);
 		return;
-	struct display_place place;
-	picture_box(gui, &place);
-	engine_place(gui->engine, &place);
-	full_screen_close(gui);
+	}
+	struct display_refusal refusal = {.reason = REFUSAL_NONE};
+	if (full_screen_open(gui, &refusal) && place_set(gui) == 0)
+		return;
+	if (refusal.reason == REFUSAL_NONE)
+	{
+		struct engine_status status;
+		engine_status(gui->engine, &status);
+		refusal = status.screen_refusal; /* the engine refused the screen */
+	}
+	full_screen_refused(gui, &refusal);
+}
+
+/**
+ * full_screen_follow() - Leave the full screen once the engine says it does not take the pictures, and say why.
+ * @gui:    the front
+ * @status: the engine's status, just asked
+ *
+ * The decoder can refuse a screen the engine took when it learns the
+ * picture's size: when a film opens, or when its picture changes shape.
+ */
+void full_screen_follow(struct gui *gui, const struct engine_status *status)
+{
+	if (gui->screen != NULL && status->screen_refusal.reason != REFUSAL_NONE)
+		full_screen_refused(gui, &status->screen_refusal);
 }
 
 /**
@@ -229,9 +321,7 @@ void full_screen_toggle(struct gui *gui)
  */
 ULONG full_screen_signals(const struct gui *gui)
 {
-	ULONG signals = 0;
-	if (gui->strip.window_object != NULL)
-		GetAttr(WINDOW_SigMask, gui->strip.window_object, &signals);
+	ULONG signals = window_signals(gui->strip.window_object);
 	if (gui->screen_window != NULL)
 		signals |= 1UL << gui->screen_window->UserPort->mp_SigBit;
 	return signals;

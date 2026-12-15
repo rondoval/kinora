@@ -1,0 +1,29 @@
+Kinora: HLS's playlists and segments through the caller's io_open (docs/architecture.md, section 4.2)
+
+open_url() takes a URL's protocol from FFmpeg's own protocols, and refuses one it does not
+know. Kinora's FFmpeg is built --disable-network, with no protocol at all: demuxer.library
+opens http, https and files itself, in the AVFormatContext's io_open. Under a caller's I/O
+(AVFMT_FLAG_CUSTOM_IO) the protocol is taken from the URL's text instead: https:// and
+http:// as such, an address without "://" a file (an AmigaDOS path), which then meets the
+allowed_extensions check as a file does. Anything else is refused as before.
+
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -699,6 +699,17 @@
+     if (!proto_name)
+         proto_name = avio_find_protocol_name(url);
+ 
++    /* Built without network protocols, under a caller's io_open, which opens
++     * http and https itself: the protocol from the URL's text, a path a file. */
++    if (!proto_name && (s->flags & AVFMT_FLAG_CUSTOM_IO) && s->io_open) {
++        if (av_strstart(url, "https://", NULL))
++            proto_name = "https";
++        else if (av_strstart(url, "http://", NULL))
++            proto_name = "http";
++        else if (!strstr(url, "://"))
++            proto_name = "file";
++    }
++
+     if (!proto_name)
+         return AVERROR_INVALIDDATA;
+ 

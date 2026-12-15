@@ -12,8 +12,8 @@
 #include <libavutil/avstring.h>
 
 #include "codec_private.h"
+#include "array_count.h"
 
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
 #define LARGE_WIDTH 1920   /* MPEG-1/2, MPEG-4 Part 2, MS-MPEG4 and Theora: up to 1920x1088 */
 #define LARGE_HEIGHT 1088
 #define H263_WIDTH 1408    /* H.263's largest standard picture, 16CIF */

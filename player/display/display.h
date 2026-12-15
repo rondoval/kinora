@@ -25,6 +25,8 @@
 #include <intuition/screens.h>
 #include <libraries/videocodec.h>
 
+#include "display_refusal.h"
+
 #define DISPLAY_PARTS 4u     /* picture heights a full screen's bitmap has at most: one shown, one leaving or cooling, two the decoder's */
 #define DISPLAY_EVEN_STEP 2u /* a picture's sizes and top are whole numbers of this, as the VideoCore's converter wants its rows */
 
@@ -44,12 +46,14 @@ struct display_place
 
 struct display; /* a place in use; display.c's own */
 
-struct display *display_open(const struct display_place *place, struct Task *task, ULONG signal);
+struct display *display_open(const struct display_place *place, struct Task *task, ULONG signal,
+                             struct display_refusal *refusal);
 void display_close(struct display *display);
 ULONG display_choose_format(const struct display *display, ULONG codec);
+ULONG display_format_bytes(ULONG format);
 BOOL display_mode_usable(ULONG mode);
 BOOL display_attach(struct display *display, struct VCSession *session, ULONG codec, const struct VCStreamInfo *stream,
-                    const struct VCRational *aspect);
+                    const struct VCRational *aspect, struct display_refusal *refusal);
 void display_detach(struct display *display);
 BOOL display_busy(const struct display *display);
 ULONG display_parts(const struct display *display);

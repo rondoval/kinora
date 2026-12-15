@@ -11,9 +11,7 @@
  * outline is stroked from the same contour the text is filled from.
  */
 #include <string.h>
-#include <dos/dos.h>
 #include <exec/memory.h>
-#include <proto/dos.h>
 #include <proto/exec.h>
 
 #include <ft2build.h>
@@ -25,8 +23,8 @@
 #include FT_STROKER_H
 
 #include "subtitles_private.h"
+#include "../file_read.h"
 
-#define PIXEL_UNITS 64            /* FreeType's 26.6 fixed point: units in a pixel */
 #define ADVANCE_TO_UNITS_SHIFT 10 /* FT_Get_Advance() gives 16.16 */
 #define LOAD_FLAGS (FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)
 #define ITALIC_SLANT 0x3600       /* 16.16: how far a slanted glyph leans to the right for each unit up, about 0.21 */
@@ -40,7 +38,7 @@ struct font
 	FT_Library library;          /* FreeType */
 	FT_Face face;                /* the font */
 	FT_Stroker stroker;          /* what makes a glyph's outline */
-	UBYTE *file;                 /* the font file's bytes, which the face reads from */
+	void *file;                  /* the font file's bytes, which the face reads from */
 	ULONG size;                  /* the size set, in pixels; 0 for none yet */
 	ULONG outline;               /* the outline's width set, in pixels */
 };
@@ -86,32 +84,6 @@ static void *memory_realloc(FT_Memory memory, long current, long wanted, void *b
 	memcpy(grown, block, (size_t)(current < wanted ? current : wanted));
 	FreeVec(block);
 	return grown;
-}
-
-/**
- * file_read() - Read a file whole into memory.
- * @name:   the file
- * @length: gets its bytes
- *
- * Return: the bytes, for FreeVec(); NULL when the file does not open, is empty or does not fit the memory.
- */
-static UBYTE *file_read(CONST_STRPTR name, LONG *length)
-{
-	BPTR file = Open(name, MODE_OLDFILE);
-	if (file == 0)
-		return NULL;
-	UBYTE *bytes = NULL;
-	Seek(file, 0, OFFSET_END);
-	*length = Seek(file, 0, OFFSET_BEGINNING);
-	if (*length > 0)
-		bytes = AllocVec((ULONG)*length, MEMF_ANY);
-	if (bytes != NULL && Read(file, bytes, *length) != *length)
-	{
-		FreeVec(bytes);
-		bytes = NULL;
-	}
-	Close(file);
-	return bytes;
 }
 
 /**
@@ -202,6 +174,17 @@ ULONG font_line_height(const struct font *font)
 ULONG font_ascent(const struct font *font)
 {
 	return (ULONG)(font->face->size->metrics.ascender / PIXEL_UNITS);
+}
+
+/**
+ * font_outline() - The outline's width.
+ * @font: the font, its size set
+ *
+ * Return: the pixels.
+ */
+ULONG font_outline(const struct font *font)
+{
+	return font->outline;
 }
 
 /**

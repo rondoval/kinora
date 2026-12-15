@@ -6,8 +6,7 @@
 #include <libavutil/avstring.h>
 
 #include "codec_private.h"
-
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
+#include "array_count.h"
 
 /* A codec this backend has a row for */
 struct codec_row

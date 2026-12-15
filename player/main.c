@@ -7,13 +7,10 @@
  * The files are played one after the other.
  */
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <dos/dos.h>
 #include <dos/rdargs.h>
 #include <exec/libraries.h>
 #include <workbench/startup.h>
-#include <workbench/workbench.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -21,9 +18,7 @@
 
 #include "engine/clock.h"
 #include "gui/gui.h"
-
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
-#define PATH_SIZE 512 /* a film's path, with its NUL */
+#include "array_count.h"
 
 unsigned long __stack = 65536; /* ReAction and the ASL requester want more than a shell's default */
 
@@ -36,6 +31,7 @@ enum
 	ARG_COUNT
 };
 
+/* The libraries' bases, which the calls into them are made through */
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
 struct Library *GadToolsBase;
@@ -45,18 +41,18 @@ struct Library *VideoCodecBase;
 struct Library *DemuxerBase;
 struct Library *AudioCodecBase;
 struct Library *IFFParseBase;
-extern struct Library *WindowBase;
-extern struct Library *LayoutBase;
-extern struct Library *SpaceBase;
-extern struct Library *ButtonBase;
-extern struct Library *SliderBase;
-extern struct Library *StringBase;
-extern struct Library *ListBrowserBase;
-extern struct Library *ChooserBase;
-extern struct Library *CheckBoxBase;
-extern struct Library *GetFileBase;
-extern struct Library *GetScreenModeBase;
-extern struct Library *LabelBase;
+struct Library *WindowBase;
+struct Library *LayoutBase;
+struct Library *SpaceBase;
+struct Library *ButtonBase;
+struct Library *SliderBase;
+struct Library *StringBase;
+struct Library *ListBrowserBase;
+struct Library *ChooserBase;
+struct Library *CheckBoxBase;
+struct Library *GetFileBase;
+struct Library *GetScreenModeBase;
+struct Library *LabelBase;
 
 /* A library the player needs */
 struct needed_library
@@ -123,27 +119,6 @@ static BOOL libraries_open(void)
 }
 
 /**
- * workbench_setup() - What the player was started with from the Workbench.
- * @startup: the Workbench's start-up message
- * @setup:   filled in: the icons the program was started with as its films
- *
- * The films' paths stay allocated for the program's life.
- */
-static void workbench_setup(const struct WBStartup *startup, struct gui_setup *setup)
-{
-	ULONG count = startup->sm_NumArgs > 0 ? (ULONG)startup->sm_NumArgs - 1 : 0, taken = 0;
-	CONST_STRPTR *files = calloc(count + 1, sizeof(*files));
-	for (ULONG i = 0; files != NULL && i < count; i++)
-	{
-		const struct WBArg *film = &startup->sm_ArgList[i + 1];
-		char *path = malloc(PATH_SIZE);
-		if (path != NULL && NameFromLock(film->wa_Lock, (STRPTR)path, PATH_SIZE) && AddPart((STRPTR)path, (CONST_STRPTR)film->wa_Name, PATH_SIZE))
-			files[taken++] = (CONST_STRPTR)path;
-	}
-	setup->files = files;
-}
-
-/**
  * main() - Read the arguments, open the libraries and run the player.
  * @argc: the argument count; 0 when started from the Workbench
  * @argv: the Workbench's start-up message then; else the arguments, read with ReadArgs() instead
@@ -164,7 +139,11 @@ int main(int argc, char **argv)
 	if (libraries_open() && clock_open())
 	{
 		if (argc == 0)
-			workbench_setup((const struct WBStartup *)argv, &setup);
+		{
+			const struct WBStartup *startup = (const struct WBStartup *)argv;
+			setup.icons = startup->sm_ArgList + 1; /* the first one is the program's own */
+			setup.icon_count = startup->sm_NumArgs - 1;
+		}
 		else
 			setup.files = (CONST_STRPTR *)args[ARG_FILE];
 		result = gui_run(&setup);

@@ -1,16 +1,35 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 /*
- * demuxer_private.h - demuxer.library's own structures.
+ * demuxer_private.h - demuxer.library's own structures, and what each file does.
  *
- *   demuxer_lib.c      the library: its name, its function table, the calls' entry points
- *   demuxer_source.c   a source: FFmpeg's demuxer over the reader, streams, packets, seeking
- *   demuxer_codecs.c   FFmpeg's codec numbers and colours as the public headers' own
- *   demuxer_order.c    the times MPEG video's pictures are shown at, where the file gives them in decode order
- *   demuxer_reader.c   the file: dos.library reads and positions past 2 GiB
+ *   the library
+ *     demuxer_lib.c       its name, its function table, the calls' entry points
+ *   a source: the film a caller opened
+ *     demuxer_source.c    its open and its close, and why a call for it failed
+ *     demuxer_describe.c  what it tells about the film: the streams, the chapters, the titles
+ *     demuxer_packets.c   its packets: which streams', and their way to the caller
+ *     demuxer_move.c      moves in it, to a key frame
+ *   what some packets pass on that way
+ *     demuxer_order.c     when MPEG video's pictures are shown, where the file only tells the
+ *                         order they are decoded in
+ *     demuxer_timeline.c  a live source's times, kept running on where the server's times jump
+ *   where the film comes from
+ *     demuxer_url.c       from the address a caller gave to the film, through any playlists between
+ *     demuxer_hls.c       HLS: the choice among the sizes and bit rates of a film, and the opening
+ *                         of the files it is cut into
+ *     demuxer_io.c        how FFmpeg reads: a file, a network channel, or a text in memory
+ *     demuxer_file.c      a file on a disk, through dos.library, also past 2 GiB
+ *     demuxer_net*.c      a resource on the network (demuxer_net.h)
+ *   demuxer_codecs.c      FFmpeg's codecs, colours and times as the public headers have them
  *
- * Everything in demuxer_source.c, demuxer_codecs.c and demuxer_order.c runs
- * inside FFmpeg's lock (amiga_library.h); the entry points in demuxer_lib.c
- * take it.
+ * All of it runs in the task that calls the library, but for the network process's part of
+ * demuxer_net*.c: demuxer_net.h says which file runs where.
+ *
+ * FFmpeg's code is not made for several callers, so a call that uses it takes FFmpeg's lock for as
+ * long as it runs (FFMPEG_ENTER(), in demuxer_lib.c).  Such a call can wait for the network for
+ * seconds.  DMX_GetInfo(), DMX_GetStream(), DMX_GetChapter() and DMX_SelectStreams() must not wait
+ * that long, so they keep away from FFmpeg and its lock: they give out descriptions made at the
+ * open, and note a selection for the next read to take up.
  */
 #ifndef DEMUXER_PRIVATE_H
 #define DEMUXER_PRIVATE_H
@@ -18,97 +37,171 @@
 #include <stdint.h>
 #include <exec/types.h>
 #include <dos/dos.h>
+#include <utility/hooks.h>
 #include <libraries/demuxer.h>
 
 #include <libavformat/avformat.h>
 #include <libavcodec/bsf.h>
 
-#define READER_SCRATCH_SIZE (256u * 1024u) /* bytes read and dropped at a time, to move forward where the handler cannot */
+#include "demuxer_net.h"
+#include "demuxer_timeline.h"
 
-/* The file under a source */
-struct reader
+#define HLS_FORMAT "hls" /* the name of FFmpeg's demuxer for HLS */
+
+/* A file on a disk (demuxer_file.c); all zero for none open */
+struct file
 {
-	BPTR file;        /* the open file */
+	BPTR handle;      /* the open file */
 	int64_t position; /* where the next read starts */
 	int64_t size;     /* the file's bytes */
-	BOOL wide;        /* the handler takes the 64-bit position packets */
-	UBYTE *scratch;   /* READER_SCRATCH_SIZE bytes for reading forward, made when first needed */
+	BOOL wide;        /* its handler takes the 64-bit position packets */
+	UBYTE *scratch;   /* memory for reading forward, made when first needed */
 };
 
-BOOL reader_open(struct reader *reader, CONST_STRPTR name);
-void reader_close(struct reader *reader);
-LONG reader_read(struct reader *reader, APTR buffer, LONG length);
-BOOL reader_seek(struct reader *reader, int64_t position);
-BOOL reader_seekable(const struct reader *reader);
+BOOL file_open(struct file *file, CONST_STRPTR name);
+void file_close(struct file *file);
+LONG file_read(struct file *file, APTR buffer, LONG length);
+BOOL file_seek(struct file *file, int64_t position);
+BOOL file_seekable(const struct file *file);
 
-#define SOURCE_IO_BUFFER (256u * 1024u) /* what FFmpeg reads from the reader at a time */
-#define SOURCE_STREAMS_MAX 32u          /* the streams DMX_SelectStreams()'s mask can name */
-#define ORDER_HELD_MOST 16u             /* the packets of a run an order holds: a longer run goes as the file timed it */
-
-/* What an MPEG video packet holds: its first picture's coding type */
-enum picture_kind
+/*
+ * What FFmpeg reads through one of its I/O contexts (demuxer_io.c): a file, a channel (a resource on the network), or a
+ * text in memory.  The text is an HLS playlist that came from a file or a channel and was changed (demuxer_hls.c); that
+ * file or channel stays in its field, and memory goes before it.
+ */
+struct io_input
 {
-	PICTURE_NONE,          /* no picture: headers alone, or a picture not coded */
-	PICTURE_INTRA,         /* an I-picture: decoding can start here */
-	PICTURE_PREDICTED,     /* a P- or S-picture: a reference too */
-	PICTURE_BIDIRECTIONAL, /* a B-picture */
+	const AVClass *class;     /* FFmpeg's description of the two fields below, which its hls demuxer asks for by name */
+	char *location;           /* the file's path, or the address the answer came from (from av_malloc()) */
+	char *mime_type;          /* the answer's type, such as "video/mp4"; empty for a file (from av_malloc()) */
+	struct DMXSource *source; /* the source it belongs to, which keeps its failures */
+	struct net_channel *net;  /* the channel, NULL for a file */
+	struct file file;         /* the file, when there is no channel */
+	char *memory;             /* the text to read instead, NULL for none (from av_malloc()) */
+	size_t memory_size;       /* the text's bytes */
+	size_t memory_at;         /* how many of them were read */
 };
 
-/* Where an order stands since the open or the last move */
-enum order_start
+LONG io_input_file(struct io_input *input, const char *path);
+LONG io_input_channel(struct io_input *input, struct net_channel *net, const char *url);
+void io_input_close(struct io_input *input);
+LONG io_input_peek(struct io_input *input, char *buffer, ULONG length);
+int64_t io_input_size(const struct io_input *input);
+BOOL io_input_seekable(const struct io_input *input);
+AVIOContext *io_make(struct io_input *input);
+void io_free(AVIOContext **io);
+
+/* What DMX_OpenTagList() was given */
+struct source_options
 {
-	ORDER_BEFORE_INTRA, /* waiting for an I-picture: what comes before it is dropped */
-	ORDER_AFTER_INTRA,  /* the I-picture came: B-pictures up to the next reference are dropped, their references unread */
-	ORDER_FLOWING,      /* everything passes */
+	CONST_STRPTR file;          /* DMXA_FileName: the file, NULL for an address */
+	CONST_STRPTR url;           /* DMXA_URL: the address, NULL for a file */
+	struct net_options net;     /* how to reach the network */
+	LONG *detail;               /* DMXA_DetailPtr: gets why, with each DMXERR_NETWORK; NULL for none */
+	struct Hook *variant_hook;  /* DMXA_VariantHook: chooses one of an HLS film's variants; NULL for none */
+	STRPTR *playlist_text;      /* DMXA_PlaylistText: gets the text of a playlist the address answers with; NULL for none */
 };
 
-/* A packet an order holds */
-struct order_entry
-{
-	AVPacket *packet;       /* the packet */
-	enum picture_kind kind; /* what it holds */
-	BOOL passes;            /* it goes to the caller; FALSE for a dropped B-picture, kept to time its run */
-};
-
-/* One MPEG video stream's pictures on their way: a reference and what follows it held until their times are settled */
-struct order
-{
-	enum AVCodecID codec;                    /* MPEG-1, MPEG-2 or MPEG-4 Part 2 video */
-	struct order_entry held[ORDER_HELD_MOST]; /* in decode order: the ready packets, then the run, its reference first */
-	unsigned int count;                      /* how many are held */
-	unsigned int ready;                      /* of them, from the first, those whose times are settled */
-	enum order_start start;                  /* how far the stream is since the open or the last move */
-};
-
-/* An open file */
+/* A source: what DMX_OpenTagList() opened */
 struct DMXSource
 {
-	struct reader reader;      /* the file */
-	AVFormatContext *format;   /* FFmpeg's demuxer */
-	AVIOContext *io;           /* its reads, through the reader */
-	AVBSFContext **filters;    /* per stream: what makes its packets what the decoders take (codec_filter()), NULL for none */
-	struct order **orders;     /* per stream: the order its pictures' times are settled in (demuxer_order.c), NULL for none */
-	ULONG selected;            /* the streams whose packets DMX_ReadPacket() gives, a bit each */
-	BOOL ended;                /* the file's last packet was read: what the orders hold goes, then DMXERR_END */
+	/*
+	 * For the calls that must not wait for FFmpeg.  Another task may make them while one reads.  The lock is held for
+	 * moments only, and guards the title in info and the selection asked for.  The rest is made at the open and never
+	 * changes after it, so it needs none.
+	 */
+	struct SignalSemaphore lock;
+	struct DMXInfo info;         /* what DMX_GetInfo() answers */
+	struct DMXStream *streams;   /* what DMX_GetStream() answers, info.Streams of them; they own their Extradata */
+	struct DMXChapter *chapters; /* what DMX_GetChapter() answers, info.Chapters of them */
+	ULONG selection_asked;       /* the streams DMX_SelectStreams() asked for, a bit each */
+	BOOL selection_new;          /* the next read or move has to take them up */
+
+	/* Where the film comes from */
+	struct io_input input;       /* what FFmpeg reads: the film's file or channel, or an HLS playlist cut to one variant */
+	struct net_session *session; /* the network process and its channels; NULL until something is opened by address,
+	                                which a playlist that is a file can ask for too */
+	ULONG break_signals;         /* the caller's signals that end a wait for the network */
+	BOOL hls;                    /* the input is an HLS playlist */
+	ULONG variants;              /* how many variants an HLS master playlist offered, 0 for a film without one */
+	ULONG variant;               /* the number of the one that plays */
+
+	ULONG radio_titles;          /* a radio's count of titles at the last packet read (net_title_at()) */
+
+	/* The last failed read or open, of a file or on the network: FFmpeg has error numbers of its own, so a call that
+	   failed looks here for why */
+	LONG failure;                /* the DMXERR_*, 0 for none: it counts until bytes arrive again, a DMXERR_BREAK until
+	                                DMX_Seek() */
+	LONG failure_detail;         /* for DMXERR_NETWORK a DMXNE_* or the HTTP status, for DMXERR_FILE the IoErr() */
+	LONG *detail;                /* where the caller wants that (DMXA_DetailPtr), NULL for nowhere */
+
+	/* FFmpeg, and what is done to its packets.  Only under FFmpeg's lock, as the two groups above */
+	AVIOContext *io;             /* FFmpeg's way to the input */
+	AVFormatContext *format;     /* FFmpeg's demuxer */
+	unsigned int streams_made;   /* how many streams the open found, each described and with an entry in filters and
+	                                orders; FFmpeg may add more while it reads, and those are passed over */
+	AVBSFContext **filters;      /* for each stream, the filter that gives its packets the form the decoders want
+	                                (demuxer_packets.c), NULL for none */
+	struct order **orders;       /* for each stream, what finds out when its pictures are shown (demuxer_order.c), NULL
+	                                for none */
+	ULONG selected;              /* the streams whose packets are read, a bit each */
+	BOOL ended;                  /* FFmpeg gave its last packet; the orders may still hold some */
+	VCTime start;                /* the film's first time as the file has it (film_start()): the times the caller gets count
+	                                from it */
+	ULONG key_wait;              /* while the video waits for its first key frame: how many more packets are dropped at
+	                                most; 0 once it came (key_frame_awaited()) */
+	struct timeline timeline;    /* keeps a live source's times running on where they jump */
 };
 
-struct DMXSource *source_open(CONST_STRPTR name, LONG *error);
+/* demuxer_source.c: under FFmpeg's lock */
+struct DMXSource *source_open(const struct source_options *options, LONG *error);
 void source_close(struct DMXSource *source);
+BOOL source_break_kept(const struct DMXSource *source);
+int source_fail(struct DMXSource *source, LONG error, LONG detail);
+LONG source_failure(const struct DMXSource *source, LONG usually);
+
+/* demuxer_describe.c: the first three under FFmpeg's lock, the others, the calls that never wait, outside it */
+LONG descriptions_make(struct DMXSource *source);
+void descriptions_free(struct DMXSource *source);
+BOOL title_follow(struct DMXSource *source, int64_t position);
 LONG source_info(struct DMXSource *source, struct DMXInfo *info);
-LONG source_stream(struct DMXSource *source, ULONG index, struct DMXStream *stream);
-LONG source_select(struct DMXSource *source, ULONG mask);
+LONG source_stream(const struct DMXSource *source, ULONG index, struct DMXStream *stream);
+LONG source_chapter(const struct DMXSource *source, ULONG index, struct DMXChapter *chapter);
+
+/* demuxer_packets.c: under FFmpeg's lock, but for source_select(), which never waits */
+LONG packets_prepare(struct DMXSource *source);
+void packets_start(struct DMXSource *source);
+void packets_free(struct DMXSource *source);
 LONG source_read(struct DMXSource *source, struct DMXPacket *packet);
 void source_release(struct DMXPacket *packet);
-LONG source_seek(struct DMXSource *source, VCTime time, ULONG flags);
-LONG source_chapter(struct DMXSource *source, ULONG index, struct DMXChapter *chapter);
+LONG source_select(struct DMXSource *source, ULONG mask);
+void selection_take(struct DMXSource *source);
+BOOL video_selected(const struct DMXSource *source);
+LONG packet_next(struct DMXSource *source, AVPacket *packet);
+void packets_restart(struct DMXSource *source);
 
+/* demuxer_move.c: under FFmpeg's lock */
+LONG source_seek(struct DMXSource *source, VCTime time, ULONG flags);
+
+/* demuxer_url.c */
+LONG url_open(struct net_channel **opened, struct net_session *session, CONST_STRPTR url, STRPTR *playlist_text,
+              LONG *detail);
+
+/* demuxer_hls.c: the choice of a variant, and FFmpeg's callbacks for the files its hls demuxer opens */
+LONG hls_choose(struct DMXSource *source, struct Hook *hook);
+int hls_file_open(AVFormatContext *format, AVIOContext **pb, const char *url, int flags, AVDictionary **options);
+int hls_file_close(AVFormatContext *format, AVIOContext *pb);
+
+/* demuxer_codecs.c */
 ULONG codec_kind(enum AVMediaType type);
 ULONG codec_number(const AVCodecParameters *parameters);
 ULONG codec_tag(uint32_t tag);
 ULONG codec_color_space(const AVCodecParameters *parameters);
 ULONG codec_pcm_flags(enum AVCodecID id);
-const char *codec_filter(const AVCodecParameters *parameters);
+VCTime time_of(int64_t value, AVRational base);
 
+/* demuxer_order.c: one MPEG video stream's pictures on their way, held until their times are settled */
+struct order;
 BOOL order_needed(const AVCodecParameters *parameters);
 struct order *order_make(const AVCodecParameters *parameters);
 void order_free(struct order **order);

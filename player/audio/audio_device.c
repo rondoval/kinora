@@ -30,7 +30,7 @@ static void block_send(struct audio_out *out, struct block *block, struct block 
 	request->ahir_Std.io_Message.mn_Node.ln_Pri = 0;
 	request->ahir_Std.io_Command = CMD_WRITE;
 	request->ahir_Std.io_Data = block->chunk.samples;
-	request->ahir_Std.io_Length = out->chunk_frames * out->frame_bytes;
+	request->ahir_Std.io_Length = out->chunk_frames * out->ring.frame_bytes;
 	request->ahir_Std.io_Offset = 0;
 	request->ahir_Frequency = out->setup.rate;
 	request->ahir_Type = out->sample_type;

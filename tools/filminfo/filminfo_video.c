@@ -46,7 +46,8 @@ struct run
 	struct DMXPacket read;         /* the file's packet being sent */
 	BOOL have_read;                /* read holds one */
 	ULONG read_sent;               /* its bytes sent so far */
-	BOOL file_ended;               /* the file's end was read */
+	BOOL file_ended;               /* the file's end was read, or a read failed */
+	LONG read_error;               /* what the last DMX_ReadPacket() answered: DMXERR_END at the file's end */
 	BOOL end_sent;                 /* the end mark went to the decoder */
 	BOOL done;                     /* the decoder's end came back, or it failed */
 	LONG status;                   /* 0, or the error that stopped the run */
@@ -116,24 +117,6 @@ int video_codecs_show(void)
 }
 
 /**
- * same_text() - Whether two names are the same, letters in either case.
- * @typed: the name typed
- * @known: a name known, upper case
- *
- * Return: TRUE if they are.
- */
-static BOOL same_text(const char *typed, const char *known)
-{
-	for (; *typed != 0 && *known != 0; typed++, known++)
-	{
-		char c = *typed >= 'a' && *typed <= 'z' ? (char)(*typed - 'a' + 'A') : *typed;
-		if (c != *known)
-			return FALSE;
-	}
-	return *typed == *known;
-}
-
-/**
  * format_of() - FORMAT's VCF_*.
  * @name: the name typed, NULL for none
  *
@@ -144,7 +127,7 @@ static ULONG format_of(const char *name)
 	if (name == NULL)
 		return VCF_I420;
 	for (ULONG i = 0; i < sizeof(format_names) / sizeof(format_names[0]); i++)
-		if (same_text(name, format_names[i].name))
+		if (stricmp(name, format_names[i].name) == 0)
 			return format_names[i].format;
 	return VCF_Unknown;
 }
@@ -329,10 +312,10 @@ static void read_next(struct run *run)
 		return;
 	}
 	run->read.Size = sizeof(run->read);
-	LONG error = DMX_ReadPacket(run->source, &run->read);
-	run->have_read = error == 0;
+	run->read_error = DMX_ReadPacket(run->source, &run->read);
+	run->have_read = run->read_error == 0;
 	run->read_sent = 0;
-	run->file_ended = error != 0;
+	run->file_ended = run->read_error != 0;
 }
 
 /**
@@ -387,7 +370,7 @@ static void move_now(struct run *run)
 {
 	if (run->seek_ms < 0 || run->pictures < SEEK_AFTER)
 		return;
-	VCTime time = (VCTime)run->seek_ms * MICROSECONDS_PER_MS;
+	VCTime time = (VCTime)run->seek_ms * MICROSECONDS_PER_MILLISECOND;
 	run->seek_ms = -1;
 	if (run->have_read)
 		DMX_ReleasePacket(run->source, &run->read);
@@ -456,10 +439,15 @@ static int stream_decode(struct DMXSource *source, const LONG *args)
 {
 	struct DMXStream stream;
 	LONG number = stream_find(source, DMXK_Video, args, &stream);
-	BYTE signal = AllocSignal(-1);
-	if (number < 0 || signal < 0)
+	if (number < 0)
 	{
 		printf("no video stream\n");
+		return RETURN_FAIL;
+	}
+	BYTE signal = AllocSignal(-1);
+	if (signal < 0)
+	{
+		printf("no signal left\n");
 		return RETURN_FAIL;
 	}
 	DMX_SelectStreams(source, 1UL << number);
@@ -485,8 +473,8 @@ static int stream_decode(struct DMXSource *source, const LONG *args)
 	long film = run.first != VC_TIME_UNKNOWN && run.last != VC_TIME_UNKNOWN ? milliseconds(run.last - run.first) : -1;
 	printf("packets=%lu pictures=%lu first_ms=%ld last_ms=%ld film_ms=%ld us=%lu\n", (unsigned long)run.packets,
 	       (unsigned long)run.pictures, milliseconds(run.first), milliseconds(run.last), film, (unsigned long)took);
-	printf("decode=%ld\n", (long)run.status);
-	return run.status == 0 ? RETURN_OK : RETURN_FAIL;
+	printf("read=%ld decode=%ld\n", (long)run.read_error, (long)run.status);
+	return run.status == 0 && read_ended_well(run.read_error) ? RETURN_OK : RETURN_FAIL;
 }
 
 /**

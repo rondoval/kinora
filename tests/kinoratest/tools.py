@@ -10,7 +10,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from kinoratest.material import GOP_MS, Material
+
+# The numbers it prints, as include/libraries/demuxer.h, audiocodec.h and videocodec.h name them
+DMXERR_FILE, DMXERR_FORMAT, DMXERR_END, DMXERR_SEEK, DMXERR_NETWORK, DMXERR_PLAYLIST = -2, -3, -5, -6, -9, -10
+DMXNE_HOST, DMXNE_REDIRECTS, DMXNE_CERTIFICATE, DMXNE_PLAYLIST = -1, -5, -9, -10
+DMXPF_KEY_FRAME = 1
+VCC_H264, VCC_H265, VCC_MPEG1, VCC_MPEG2, VCC_MPEG4, VCC_MSMPEG4, VCC_H263, VCC_THEORA = 1, 4, 11, 12, 13, 14, 15, 20
+ACC_AAC, ACC_AC3, ACC_EAC3, ACC_MP3 = 1, 3, 4, 6
 PAIR = re.compile(r"(\w+)=(\S*)")
+FAILED = re.compile(r"open failed: (-?\d+) detail=(-?\d+)")
 
 
 def pairs(line: str) -> dict[str, str]:
@@ -32,6 +41,11 @@ class FileInfo:
     result: dict[str, str] = field(default_factory=dict)            # seek=, read=
 
 
+def quoted(url: str) -> str:
+    """@url as an argument of a shell command: in quotes, or ReadArgs takes the "=" of its query for a keyword's."""
+    return f'"{url}"'
+
+
 def film_info(device, args: str, timeout: float = 120) -> FileInfo:
     """FilmInfo @args (a file, and PACKETS, ALL or SEEK), read."""
     rc, text = device.run_text("C:FilmInfo", args, timeout)
@@ -51,6 +65,33 @@ def film_info(device, args: str, timeout: float = 120) -> FileInfo:
         elif line.startswith(("seek=", "read=")):
             info.result.update(pairs(line))
     return info
+
+
+def failure(info: FileInfo) -> tuple[int, int]:
+    """The error and detail of an open that failed."""
+    found = FAILED.search(info.text)
+    assert found, info.text
+    return int(found.group(1)), int(found.group(2))
+
+
+def assert_every_packet(info: FileInfo, material: Material, name: str) -> None:
+    """Each stream gave as many packets as the host counts in the material's film @name, and the reading ended at its end."""
+    assert info.rc == 0, info.text
+    assert [info.counts[stream] for stream in sorted(info.counts)] == material.packet_counts(name), info.text
+    assert int(info.result["read"]) == DMXERR_END
+
+
+def assert_read(info: FileInfo) -> None:
+    """The packets asked for were read, and the stream goes on behind them."""
+    assert info.rc == 0 and int(info.result["read"]) == 0, info.text
+
+
+def assert_moved(info: FileInfo, asked_ms: int) -> None:
+    """SEEK @asked_ms in the film went to the key frame at or before the time, within one group of pictures of it."""
+    assert int(info.result["seek"]) == 0, info.text
+    first = next(packet for packet in info.packets if int(packet["stream"]) == 0)
+    assert int(first["flags"], 16) & DMXPF_KEY_FRAME
+    assert asked_ms - GOP_MS <= int(first["pts_ms"]) <= asked_ms
 
 
 @dataclass

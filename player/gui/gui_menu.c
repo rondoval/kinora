@@ -14,19 +14,16 @@
 #include <string.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
-#include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/gadtools.h>
 
 #include "gui_private.h"
+#include "array_count.h"
 
 #define MENU_ITEMS 128u /* the items the table holds */
 #define CHAPTERS_LISTED 30u /* the chapters the Chapters submenu lists */
 #define AUDIO_STEP 50       /* milliseconds one pick moves the sound */
 #define SUBTITLE_STEP 250   /* and the subtitles */
-#define MICROSECONDS_PER_SECOND 1000000
-#define SIXTY 60
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
 _Static_assert(CHAPTERS_LISTED <= NOSUB && SETTINGS_RECENT <= NOSUB, "Intuition numbers an item's subitems 0 to NOSUB - 1");
 
@@ -69,6 +66,8 @@ enum menu_id
 	MENU_SUBTITLES_EARLIER,
 	MENU_NO_DELAYS,
 	MENU_STATISTICS,
+	MENU_OPEN_URL,
+	MENU_ABOUT,
 	MENU_TRACK = 0x100,   /* + the track's place in gui->tracks */
 	MENU_RECENT = 0x200,  /* + the film's place in settings.recent */
 	MENU_CHAPTER = 0x300, /* + the chapter's place in gui->chapters */
@@ -206,17 +205,24 @@ static void playlist_add_menu(struct menu_table *table)
 }
 
 /**
- * recent_add() - Add the Open recent item and its submenu: the recent films, newest first, by their names.
+ * recent_add() - Add the Open recent item and its submenu: the recent films, newest first, by their short names
+ * (film_label()).
  * @table: the table
  */
 static void recent_add(struct menu_table *table)
 {
 	const struct settings *settings = &table->gui->settings;
+	ULONG count = settings_recent_count(settings);
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Open recent", NULL, 0, -1);
-	if (settings->recent[0][0] == 0)
+	if (count == 0)
 		item_ghost(table, NM_SUB, (CONST_STRPTR) "No recent films");
-	for (ULONG i = 0; i < SETTINGS_RECENT && settings->recent[i][0] != 0; i++)
-		item_add(table, NM_SUB, FilePart((CONST_STRPTR)settings->recent[i]), NULL, MENU_RECENT + i, -1);
+	for (ULONG i = 0; i < count; i++)
+	{
+		const struct settings_recent *recent = &settings->recent[i];
+		char label[MENU_LABEL_SIZE];
+		film_label(recent->path, recent->title, label, sizeof(label));
+		item_add(table, NM_SUB, (CONST_STRPTR)label, NULL, MENU_RECENT + i, -1);
+	}
 }
 
 /**
@@ -227,6 +233,7 @@ static void project_add(struct menu_table *table)
 {
 	item_add(table, NM_TITLE, (CONST_STRPTR) "Project", NULL, 0, -1);
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Open...", (CONST_STRPTR) "O", MENU_OPEN, -1);
+	item_add(table, NM_ITEM, (CONST_STRPTR) "Open URL...", (CONST_STRPTR) "U", MENU_OPEN_URL, -1);
 	recent_add(table);
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Add to the playlist...", (CONST_STRPTR) "A", MENU_ADD, -1);
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Open subtitles...", (CONST_STRPTR) "S", MENU_SUBTITLE_OPEN, -1);
@@ -234,6 +241,7 @@ static void project_add(struct menu_table *table)
 	item_add(table, NM_ITEM, NM_BARLABEL, NULL, 0, -1);
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Settings...", NULL, MENU_SETTINGS, -1);
 	item_add(table, NM_ITEM, NM_BARLABEL, NULL, 0, -1);
+	item_add(table, NM_ITEM, (CONST_STRPTR) "About...", (CONST_STRPTR) "?", MENU_ABOUT, -1);
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Quit", (CONST_STRPTR) "Q", MENU_QUIT, -1);
 }
 
@@ -260,15 +268,15 @@ static void view_add(struct menu_table *table)
 static void chapters_add(struct menu_table *table)
 {
 	struct gui *gui = table->gui;
-	gui->chapter_count = engine_chapters(gui->engine, gui->chapters, ENGINE_CHAPTERS);
+	chapters_take(gui);
 	if (gui->chapter_count == 0)
 		return;
 	item_add(table, NM_ITEM, (CONST_STRPTR) "Chapters", NULL, 0, -1);
 	for (ULONG i = 0; i < gui->chapter_count && i < CHAPTERS_LISTED; i++)
 	{
-		char label[MENU_LABEL_SIZE];
-		long seconds = (long)(gui->chapters[i].start / MICROSECONDS_PER_SECOND);
-		snprintf(label, sizeof(label), "%ld:%02ld %s", seconds / SIXTY, seconds % SIXTY, gui->chapters[i].title);
+		char label[MENU_LABEL_SIZE], start[FILM_TIME_SIZE];
+		film_time_text(gui->chapters[i].start, start, sizeof(start));
+		snprintf(label, sizeof(label), "%s %s", start, gui->chapters[i].title);
 		item_add(table, NM_SUB, (CONST_STRPTR)label, NULL, MENU_CHAPTER + i, -1);
 	}
 }
@@ -342,7 +350,7 @@ void menus_make(struct gui *gui)
 		gui->visual_info = GetVisualInfoA(gui->player.window->WScreen, NULL);
 	if (gui->new_menus == NULL || gui->labels == NULL || gui->visual_info == NULL)
 		return;
-	gui->track_count = engine_tracks(gui->engine, gui->tracks, ENGINE_TRACKS);
+	tracks_take(gui);
 	table_fill(gui);
 	gui->menus = CreateMenusA(gui->new_menus, NULL);
 	if (gui->menus != NULL && LayoutMenus(gui->menus, gui->visual_info, GTMN_NewLookMenus, TRUE, TAG_DONE))
@@ -366,12 +374,11 @@ static void range_used(struct gui *gui, ULONG id)
 			engine_select(gui->engine, gui->tracks[number].kind, gui->tracks[number].stream);
 		break;
 	case MENU_RECENT:
-		if (number < SETTINGS_RECENT && gui->settings.recent[number][0] != 0)
-			film_open(gui, (CONST_STRPTR)gui->settings.recent[number]);
+		recent_open(gui, number);
 		break;
 	case MENU_CHAPTER:
 		if (number < gui->chapter_count)
-			engine_seek(gui->engine, gui->chapters[number].start);
+			engine_seek(gui->engine, gui->chapters[number].start, TRUE);
 		break;
 	case MENU_ASPECT:
 		if (number < ARRAY_COUNT(aspects))
@@ -431,6 +438,9 @@ static BOOL project_used(struct gui *gui, ULONG id)
 	case MENU_ADD:
 		films_ask(gui, id == MENU_ADD);
 		return TRUE;
+	case MENU_OPEN_URL:
+		url_ask(gui);
+		return TRUE;
 	case MENU_SUBTITLE_OPEN:
 		subtitle_ask(gui);
 		return TRUE;
@@ -439,6 +449,9 @@ static BOOL project_used(struct gui *gui, ULONG id)
 		return TRUE;
 	case MENU_SETTINGS:
 		settings_window_open(gui);
+		return TRUE;
+	case MENU_ABOUT:
+		about_show(gui);
 		return TRUE;
 	case MENU_QUIT:
 		gui->quit = TRUE;

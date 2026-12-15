@@ -9,6 +9,7 @@
 #include <libraries/demuxer.h>
 
 #include "subtitles.h"
+#include "text.h"
 
 struct font; /* a font file open with FreeType; subtitles_font.c's own */
 
@@ -29,13 +30,35 @@ struct cue
 #define STYLE_ITALIC 1u /* slanted */
 #define STYLE_BOLD 2u   /* made fat */
 
+#define PIXEL_UNITS 64 /* FreeType's 26.6 fixed point, which widths are summed in: units in a pixel */
+
 /* One character of a cue as it will be drawn */
 struct glyph
 {
 	ULONG code;   /* the character */
 	ULONG index;  /* its glyph in the font */
-	LONG advance; /* how far the next one stands to its right, in 1/64 pixel */
+	LONG advance; /* how far the next one stands to its right, in PIXEL_UNITS */
 	UBYTE style;  /* STYLE_* it is drawn in */
+};
+
+#define LINES_MOST 6u /* lines of one cue drawn */
+
+/* One line of a cue as it will be drawn */
+struct line
+{
+	ULONG first; /* its first glyph */
+	ULONG count; /* its glyphs */
+	ULONG width; /* its pixels */
+};
+
+/* A cue laid out */
+struct layout
+{
+	const struct glyph *glyphs;    /* its characters */
+	struct line lines[LINES_MOST]; /* its lines */
+	ULONG line_count;              /* how many */
+	ULONG width;                   /* the pixels it takes, its outline's included */
+	ULONG height;                  /* and the rows */
 };
 
 /* Coverage, a byte a pixel: 0 for none, 255 for all of the pixel */
@@ -68,9 +91,7 @@ struct panel
 	ULONG font_size;    /* the font size they were rendered at, 0 for none yet */
 	ULONG line_height;  /* from one line's base to the next */
 	ULONG ascent;       /* from a line's top to its base */
-	UBYTE *mask;        /* the panel as a mask, as subtitles' is */
-	ULONG mask_width;   /* its pixels */
-	ULONG mask_height;  /* its rows */
+	struct plane mask;  /* the panel as a mask, as subtitles' is; its bytes NULL for none */
 	ULONG text_version; /* the text's version the mask shows */
 	ULONG frame_rows;   /* the picture's rows it was made for */
 };
@@ -147,25 +168,29 @@ void font_close(struct font *font);
 BOOL font_set_size(struct font *font, ULONG size, ULONG outline);
 ULONG font_line_height(const struct font *font);
 ULONG font_ascent(const struct font *font);
+ULONG font_outline(const struct font *font);
 void font_measure(struct font *font, struct glyph *glyph, const struct glyph *before);
 BOOL font_render(struct font *font, ULONG code, struct glyph_image *image);
 void font_draw(struct font *font, const struct glyph *drawn, LONG left, LONG base, struct plane *text_plane, struct plane *outline_plane);
 
 /* subtitles_text.c */
-ULONG utf8_next(const UBYTE *from, ULONG length, ULONG *code);
-void text_plain(char *plain, ULONG room, const char *from, ULONG length, ULONG codec);
+void cue_text_plain(char *plain, ULONG room, const struct text_span *from, ULONG codec);
 
 /* subtitles_cues.c */
 ULONG cues_at(const struct subtitles *subtitles, VCTime time, const struct cue **shown, ULONG room);
 
-/* subtitles_layout.c */
+/* subtitles_plane.c */
 void plane_blend(struct plane *plane, LONG left, LONG top, const UBYTE *from, ULONG width, ULONG rows, LONG pitch);
+void mask_make(const struct plane *text_plane, struct plane *outline_plane);
+void plane_put(const struct plane *plane, const struct VCFrame *frame, ULONG bytes, ULONG left, ULONG top, BOOL whole);
+
+/* subtitles_layout.c */
+ULONG layout_make(struct layout *layout, struct font *font, const char *text, ULONG most, struct glyph *glyphs, ULONG room);
+void layout_draw(const struct layout *layout, struct font *font, ULONG top, struct plane *text_plane, struct plane *outline_plane);
+
+/* subtitles_stack.c */
 void stack_update(struct subtitles *subtitles, enum edge edge, const struct cue *const *shown, ULONG count,
                   const struct VCFrame *frame);
-
-/* subtitles_write.c */
-ULONG pixel_bytes(ULONG format);
-void plane_put(const struct plane *plane, const struct VCFrame *frame, ULONG bytes, ULONG left, ULONG top, BOOL whole);
 
 /* subtitles_panel.c */
 void panel_free(struct panel *panel);

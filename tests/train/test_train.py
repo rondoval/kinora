@@ -21,6 +21,8 @@ SOFTWARE_VIDEO = ("xvid.mkv", "xvid_qpel.mkv", "xvid_hd.mkv", "mpeg4.mp4", "divx
                   "mpeg2_576i.ts", "mpeg2_1080i.ts", "mpeg1.mkv", "h263.mkv", "flv1.mkv", "theora.mkv",
                   "xvid.avi", "divx3.avi", "divx5_packed.avi", "mpeg1.mpg", "dvd.vob")
 FILMS = SOFTWARE_VIDEO + ("h264.mkv", "h265.mp4", "h264.ts")
+RADIO = ("radio.mp3", "radio.aac", "radio.ogg", "radio.opus", "radio.flac")   # the radio's demuxers, as files
+HLS = ("hls_ts", "hls_fmp4")    # drawers of HLS segments, each with its index.m3u8
 WITH_SOUND = ("xvid.mkv", "mpeg4.mp4", "mpeg2_576i.ts", "mpeg2_1080i.ts", "theora.mkv", "h264.mkv", "h265.mp4", "h264.ts",
               "xvid.avi", "divx3.avi", "mpeg1.mpg", "dvd.vob")
 SOUND = tuple(clip + ".mkv" for clip in ("aac_st", "aac_51", "ac3_51", "eac3_51", "dts_51", "mp3_st", "mp2_st",
@@ -36,11 +38,16 @@ def run_ok(device, command: str, args: str, timeout: float = 900) -> str:
     return text
 
 
-def each_file(device, names: tuple[str, ...], rig) -> None:
-    """Every file of @names uploaded, read by @rig(remote), deleted again."""
+def need(names: list[str]) -> None:
+    """Fail the part before its first upload when a file of @names is not among the training material."""
     missing = [name for name in names if not (MATERIAL / name).exists()]
     if missing:
         pytest.fail("no training material: run tests/material/training.sh (missing " + ", ".join(missing) + ")")
+
+
+def each_file(device, names: tuple[str, ...], rig) -> None:
+    """Every file of @names uploaded, read by @rig(remote), deleted again."""
+    need(list(names))
     for name in names:
         remote = f"{device.ram}/{name}"
         device.upload(MATERIAL / name, remote)
@@ -48,6 +55,21 @@ def each_file(device, names: tuple[str, ...], rig) -> None:
             rig(remote)
         finally:
             device.delete(remote)
+
+
+def each_drawer(device, names: tuple[str, ...], rig) -> None:
+    """Every drawer of @names uploaded with its files, read by @rig(the remote drawer), deleted again."""
+    need([f"{name}/index.m3u8" for name in names])
+    for name in names:
+        remote = f"{device.ram}/{name}"
+        files = sorted((MATERIAL / name).iterdir())
+        device.exec(f"MakeDir >NIL: {remote}", timeout=15)
+        for local in files:
+            device.upload(local, f"{remote}/{local.name}")
+        try:
+            rig(remote)
+        finally:
+            device.exec(f"Delete >NIL: {remote} ALL QUIET", timeout=60)
 
 
 def dump(device, library: str, functions: int, configuration: str) -> None:
@@ -74,7 +96,8 @@ def test_video(device):
 @pytest.mark.timeout(TIMEOUT_S)
 def test_demuxer(device):
     """demuxer.library: every packet of every film, then its profile."""
-    each_file(device, FILMS, lambda remote: run_ok(device, "C:FilmInfo", f"{remote} ALL"))
+    each_file(device, FILMS + RADIO, lambda remote: run_ok(device, "C:FilmInfo", f"{remote} ALL"))
+    each_drawer(device, HLS, lambda remote: run_ok(device, "C:FilmInfo", f"{remote}/index.m3u8 ALL"))
     dump(device, "demuxer.library", 9, "demuxer")
 
 

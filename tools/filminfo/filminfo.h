@@ -15,7 +15,7 @@
 #include <exec/libraries.h>
 #include <libraries/demuxer.h>
 
-#define MICROSECONDS_PER_MS 1000 /* VCTime is microseconds; times are printed in milliseconds */
+#include "time_units.h"
 
 /* The template's arguments, in its order */
 enum
@@ -37,6 +37,10 @@ enum
 	ARG_SKIP,
 	ARG_BACKEND,
 	ARG_PRI,
+	ARG_TRUSTALL,
+	ARG_READ,
+	ARG_VARIANT,
+	ARG_PLAYLIST,
 	ARG_COUNT
 };
 
@@ -47,6 +51,7 @@ extern struct Library *VideoCodecBase;
 /* filminfo.c */
 long milliseconds(VCTime time);
 ULONG number_of(const LONG *args, int index);
+BOOL read_ended_well(LONG error);
 LONG stream_find(struct DMXSource *source, ULONG kind, const LONG *args, struct DMXStream *stream);
 
 /* filminfo_file.c */
