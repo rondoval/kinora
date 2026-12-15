@@ -5,10 +5,10 @@ choice of backend, skipping, a move, the chain to RGB, and the share of the CPU 
 import pytest
 
 from kinoratest import material as films
-from kinoratest.tools import video_decode, video_decoders
+from kinoratest.tools import (VCC_H263, VCC_H264, VCC_MPEG1, VCC_MPEG2, VCC_MPEG4, VCC_MSMPEG4, VCC_THEORA, video_decode,
+                              video_decoders)
 
 BACKEND = "ffmpegvideo.codec"
-VCC_H264, VCC_MPEG1, VCC_MPEG2, VCC_MPEG4, VCC_MSMPEG4, VCC_H263, VCC_THEORA = 1, 11, 12, 13, 14, 15, 20
 SOFTWARE_ROWS = {VCC_MPEG1, VCC_MPEG2, VCC_MPEG4, VCC_MSMPEG4, VCC_H263, VCC_THEORA}
 VCF_I420, VCF_BGRA32 = 1, 7
 VCERR_NOBACKEND = -3
@@ -51,7 +51,8 @@ def test_decodes_as_the_host_does(device, material, clip):
 @pytest.mark.parametrize("clip", films.VIDEO + films.IN_CONTAINERS)
 def test_pictures_come_at_their_times(device, material, clip):
     """Each picture comes at the time it is shown, one picture's time after the one before: B-pictures given their times
-    in decode order (AVI's frame numbers, libxvid's in Matroska, DivX's packed pairs) put in order by demuxer.library.
+    in decode order (AVI's frame numbers, libxvid's in Matroska, DivX's packed pairs) put in order by demuxer.library,
+    the pictures a programme stream leaves untimed theirs from the decoder's delay, B-pictures or none.
     libxvid leaves one longer gap after the first picture, its encoder's delay as the file holds it."""
     times = [pts for pts, _ in video_decode(device, f"{material.ram(clip)} MD5").pictures]
     steps = [later - earlier for earlier, later in zip(times, times[1:])]

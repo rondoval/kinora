@@ -24,7 +24,7 @@ from emu68test.install import Installer  # noqa: E402
 from emu68test.results import HarnessError  # noqa: E402
 from kinoratest.material import Material  # noqa: E402
 from kinoratest.peer import NetServer  # noqa: E402
-from kinoratest.player import Player, settings_without_places  # noqa: E402
+from kinoratest.player import Player, settings_for_tests  # noqa: E402
 
 plugin.configure(plugin.Suite(name="Kinora", component="kinora", tests_dir=TESTS, ram="RAM:kn"))
 pytest_plugins = ["emu68test.plugin"]
@@ -114,8 +114,8 @@ def netserver(request, device, material) -> NetServer:
 @pytest.fixture
 def player(device):
     """Kinora, not yet started: a test starts it with its films. It is ended after the test, whatever happened. Its
-    settings are the machine's without the places films were left at, and the machine's come back after the test."""
-    with settings_without_places(device):
+    settings are the machine's with the user's choices left out, and the machine's come back after the test."""
+    with settings_for_tests(device):
         kinora = Player(device, KINORA)
         yield kinora
         kinora.quit()

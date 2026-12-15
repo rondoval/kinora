@@ -77,9 +77,13 @@ esac
 # HAVE_FAST_UNALIGNED nor HAVE_FAST_CLZ for m68k, so config.h gets them below.
 CFLAGS="$TARGET_FLAGS -mno-strict-align -Wno-error=incompatible-pointer-types -include $GLUE/amiga_shim.h -include $GLUE/branchless_clip.h"
 SOURCE_STAMP=$(cat "$COPY/.kinora-source")
+# The gcc commit the build image's toolchain was made from: gcc's version line stays the same
+# from one commit to the next. A toolchain that does not record it gives that line.
+TOOLCHAIN=$(dirname "$(dirname "$(command -v m68k-amigaos-gcc)")")
+COMPILER=$(grep '^gcc ' "$TOOLCHAIN/etc/SOURCES" 2>/dev/null || m68k-amigaos-gcc --version | head -1)
 # shellcheck disable=SC2086
 STAMP=$(printf '%s\nflags %s\ncompiler %s\n' "$SOURCE_STAMP" \
-	"$(echo $CFLAGS $PARTS | sha256sum | cut -d' ' -f1)" "$(m68k-amigaos-gcc --version | head -1)")
+	"$(echo $CFLAGS $PARTS | sha256sum | cut -d' ' -f1)" "$COMPILER")
 
 PGO_CFLAGS=
 PGO_LDFLAGS=
@@ -150,13 +154,22 @@ grep -q '^License: LGPL version 2.1 or later$' configure.log || {
 	exit 1
 }
 
+# What config.h gets set that configure leaves off: the two m68k flags above, and HAVE_USLEEP.
+# libnix has usleep(), but unistd.h hides it under FFmpeg's flags, so amiga_shim.h declares
+# it, and that prototype fails configure's test, which calls usleep() with no argument.
+# Without it av_usleep() returns at once, and HLS's wait for a live playlist's next version
+# spins at full speed. libnix's usleep() waits on the caller's process port, as Delay() does:
+# the demuxer's callers are processes (demuxer.h), and the decoders never wait.
+CONFIG_SET="HAVE_FAST_UNALIGNED HAVE_FAST_CLZ HAVE_USLEEP"
 # configure writes config.h only when it changed; so does this, or make would build it all
-sed -e 's/^#define HAVE_FAST_UNALIGNED 0$/#define HAVE_FAST_UNALIGNED 1/' \
-	-e 's/^#define HAVE_FAST_CLZ 0$/#define HAVE_FAST_CLZ 1/' config.h > config.h.kinora-new
-grep -q '^#define HAVE_FAST_UNALIGNED 1$' config.h.kinora-new && grep -q '^#define HAVE_FAST_CLZ 1$' config.h.kinora-new || {
-	echo "config.h has no HAVE_FAST_UNALIGNED or HAVE_FAST_CLZ to set" >&2
-	exit 1
-}
+cp config.h config.h.kinora-new
+for name in $CONFIG_SET; do
+	sed -i "s/^#define $name 0\$/#define $name 1/" config.h.kinora-new
+	grep -q "^#define $name 1\$" config.h.kinora-new || {
+		echo "config.h has no $name to set" >&2
+		exit 1
+	}
+done
 cmp -s config.h.kinora-new config.h.kinora || cp config.h.kinora-new config.h.kinora
 cp -p config.h.kinora config.h
 rm config.h.kinora-new

@@ -57,28 +57,13 @@ __attribute__((section(".list___FuncTable__"), used)) APTR codec_functions[] = {
 };
 
 /**
- * log_drop() - FFmpeg's log callback: nothing is printed from a library.
- * @context: whose line it is
- * @level:   how grave
- * @format:  the line
- * @list:    its arguments
- */
-static void log_drop(void *context, int level, const char *format, va_list list)
-{
-	(void)context;
-	(void)level;
-	(void)format;
-	(void)list;
-}
-
-/**
  * library_open() - The library's own init, libnix up.
  *
  * Return: TRUE.
  */
 BOOL library_open(void)
 {
-	av_log_set_callback(log_drop);
+	av_log_set_level(AV_LOG_QUIET); /* a library has nowhere to print */
 	sessions_init();
 	memory_open();
 	return TRUE;

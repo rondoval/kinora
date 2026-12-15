@@ -28,10 +28,6 @@ if(KINORA_PGO STREQUAL "USE" AND NOT (M68K_CPU STREQUAL "68040" AND M68K_FPU STR
 endif()
 set(KINORA_FFMPEG_PGO "${KINORA_FFMPEG_PGO}" PARENT_SCOPE)
 
-# Helpers every configuration links: the atomics FFmpeg expects from libatomic.
-add_library(kinora_ffmpeg_amiga STATIC amiga_atomic.c)
-target_compile_options(kinora_ffmpeg_amiga PRIVATE -O2 -Wall -Wextra -Werror)
-
 # What a shared library that carries FFmpeg needs beside libnix's library start-up
 # (amiga_library.h).  An object library: its list heads must come first in the link.
 add_library(kinora_ffmpeg_library OBJECT amiga_library.c)
@@ -99,7 +95,8 @@ function(kinora_ffmpeg name)
     # FFmpeg's headers are not ours to make warning-clean: SYSTEM keeps them quiet.
     target_include_directories(kinora_ffmpeg_${name} SYSTEM INTERFACE
         "${objects}" "${KINORA_FFMPEG_BUILD}/source")
-    target_link_libraries(kinora_ffmpeg_${name} INTERFACE ${archives} kinora_ffmpeg_amiga m)
+    # atomic: the 4-byte atomics gcc does not make inline, under Forbid()
+    target_link_libraries(kinora_ffmpeg_${name} INTERFACE ${archives} atomic m)
 endfunction()
 
 # Link order matters: a library before the ones it uses.

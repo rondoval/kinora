@@ -3,7 +3,9 @@
  * audio_private.h - the sound output's own structures, and what its files
  * give each other.
  *
- *   audio_out.c      the engine's calls, the ring the samples wait in, and the audio task, which picks the way to AHI
+ *   audio_out.c      the engine's calls, and the audio task, which picks the way to AHI
+ *   audio_ring.c     the ring the samples wait in, and their film times
+ *   audio_place.c    a decoder's channels put in the order of AHI's 7.1
  *   audio_low.c      through AHI's low-level calls: two channels, one panned to each side, at the file's level
  *   audio_device.c   through ahi.device's writes, which share the unit: where the setup asks, or the low-level calls cannot be had
  *   audio_unit.c     the mode AHI's prefs give a unit, and what the unit takes
@@ -17,14 +19,13 @@
 #include <devices/ahi.h>
 
 #include "audio_out.h"
+#include "audio_ring.h"
 
-#define MICROSECONDS_PER_SECOND 1000000
 #define BLOCKS_A_SECOND 25              /* a block of ahi.device's writes is 40 ms */
 #define LOW_BUFFERS_A_SECOND 50         /* a buffer of the low-level calls is 20 ms */
 #define BLOCKS 2                        /* ahi.device's writes in flight at once: it starts a write linked behind a waiting one never */
 #define LOW_BUFFERS 4                   /* the low-level calls' buffers, played round and round: one playing, one queued, two filled */
 #define LOW_CHANNELS 2u                 /* AHI's mixer channels, not the film's: both play each whole frame, one panned left, one right */
-#define MARKS 16                        /* film times the ring keeps: one for each write whose time does not follow on */
 #define RESTART_SIGNAL SIGBREAKF_CTRL_E /* tells the audio task that AHI stopped playing: start it anew */
 #define AHI_VERSION 4                   /* ahi.device's interface with linked requests */
 
@@ -99,25 +100,6 @@ enum restart_step : ULONG
 	RESTART_DONE = 4,     /* AHI plays again */
 };
 
-/* The film time of one sample frame written to the ring */
-struct mark
-{
-	ULONG position; /* which frame: its number among those written since the last flush, the first being 0 */
-	VCTime time;    /* its film time */
-};
-
-/* Decoded sample frames between the engine and the audio task, in a buffer used round and round */
-struct ring
-{
-	UBYTE *samples;           /* the buffer: capacity sample frames of frame_bytes each */
-	ULONG capacity;           /* its size in sample frames */
-	ULONG head;               /* index in samples of the next sample frame to play */
-	ULONG count;              /* sample frames written and not yet played, from head on, past the end back to the start */
-	ULONG head_position;      /* the position of the frame at head: the sample frames moved into chunks since the last flush */
-	struct mark marks[MARKS]; /* oldest first; a frame's time follows on from the last mark at or before it */
-	ULONG mark_count;         /* marks in use; 0: the frames have no time */
-};
-
 /* The stall watch: the engine sees the count stand still, the audio task starts AHI anew */
 struct watch
 {
@@ -134,12 +116,11 @@ struct audio_out
 	/* fixed by audio_out_open() */
 	struct audio_setup setup;     /* what the engine asked for; its delay is copied to delay */
 	ULONG sample_type;            /* ahir_Type: AHIST_S16S, AHIST_S32S or AHIST_L7_1 */
-	ULONG frame_bytes;            /* bytes of a sample frame */
 	ULONG chunk_frames;           /* sample frames of a chunk, by the way to AHI the task took */
 
 	/* shared by the engine and the audio task */
 	struct SignalSemaphore lock;  /* guards ring, running, delay and the chunks' times */
-	struct ring ring;             /* what is waiting to be played */
+	struct audio_ring ring;       /* what is waiting to be played */
 	BOOL running;                 /* the ring is played; else silence */
 	volatile ULONG volume;        /* 0 to AUDIO_VOLUME_FULL; one long the engine writes, so it needs no lock */
 	VCTime delay;                 /* microseconds the sound comes after the picture; negative for before */

@@ -7,24 +7,17 @@
  * among it and the cues before it, so the search for a time looks back only
  * as far as a cue might still be shown.
  */
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
 
+#include "subrip.h"
 #include "subtitles_private.h"
+#include "../engine/engine.h"
+#include "../file_read.h"
 
-#define CUES_FIRST 256u               /* the cues the array holds at first; it doubles when full */
-#define CUE_DEFAULT_TIME 3000000      /* microseconds a cue is shown when its packet names no duration */
-#define LINE_SIZE 1024                /* a line of a SubRip file, with its NUL */
-#define MICROSECONDS_PER_MS 1000
-#define MS_PER_SECOND 1000
-#define SECONDS_PER_MINUTE 60
-#define MINUTES_PER_HOUR 60
-#define TIME_ARROW "-->"              /* a SubRip time line: between the start and the end */
-#define TIME_ARROW_LENGTH (sizeof(TIME_ARROW) - 1)
-#define ENGINE_ERR_FILE (-2)          /* as engine.h's: the file did not open or holds no cue */
+#define CUES_FIRST 256u          /* the cues the array holds at first; it doubles when full */
+#define CUE_DEFAULT_TIME 3000000 /* microseconds a cue is shown when its packet names no duration */
 
 /**
  * cue_after() - Where the cues that start after a time begin.
@@ -186,59 +179,9 @@ void subtitles_add_packet(struct subtitles *subtitles, ULONG codec, const struct
 	if ((codec != DMXS_Text && codec != DMXS_ASS && codec != DMXS_MovText) || packet->Pts == VC_TIME_UNKNOWN)
 		return;
 	char plain[SUBTITLE_TEXT_SIZE];
-	text_plain(plain, sizeof(plain), packet->Data, packet->Length, codec);
+	cue_text_plain(plain, sizeof(plain), &(struct text_span){.start = packet->Data, .length = packet->Length}, codec);
 	VCTime shown = packet->Duration != VC_TIME_UNKNOWN && packet->Duration > 0 ? packet->Duration : CUE_DEFAULT_TIME;
 	cues_add(subtitles, packet->Pts, packet->Pts + shown, plain);
-}
-
-/**
- * time_read() - Read one of a SubRip line's two times.
- * @text: "hh:mm:ss,mmm"
- * @time: gets the time
- *
- * Return: TRUE when the text is a time.
- */
-static BOOL time_read(const char *text, VCTime *time)
-{
-	unsigned hours, minutes, seconds, milliseconds;
-	char separator;
-	if (sscanf(text, "%u:%u:%u%c%u", &hours, &minutes, &seconds, &separator, &milliseconds) != 5)
-		return FALSE;
-	VCTime whole = ((VCTime)hours * MINUTES_PER_HOUR + minutes) * SECONDS_PER_MINUTE + seconds;
-	*time = (whole * MS_PER_SECOND + milliseconds) * MICROSECONDS_PER_MS;
-	return TRUE;
-}
-
-/**
- * times_read() - Read a SubRip cue's time line.
- * @line:  "00:00:01,000 --> 00:00:04,000"
- * @start: gets the first time
- * @end:   gets the second
- *
- * Return: TRUE when the line is one.
- */
-static BOOL times_read(const char *line, VCTime *start, VCTime *end)
-{
-	const char *arrow = strstr(line, TIME_ARROW);
-	return arrow != NULL && time_read(line, start) && time_read(arrow + TIME_ARROW_LENGTH, end);
-}
-
-/**
- * cue_read() - Read the text lines of one SubRip cue and add it.
- * @subtitles: the subtitles
- * @file:      the file, behind the cue's time line
- * @start:     when the cue appears
- * @end:       when it goes
- */
-static void cue_read(struct subtitles *subtitles, FILE *file, VCTime start, VCTime end)
-{
-	char line[LINE_SIZE], text[LINE_SIZE * 2] = "";
-	while (fgets(line, sizeof(line), file) != NULL && line[0] != '\n' && line[0] != '\r')
-		if (strlen(text) + strlen(line) < sizeof(text))
-			strcat(text, line);
-	char plain[SUBTITLE_TEXT_SIZE];
-	text_plain(plain, sizeof(plain), text, strlen(text), DMXS_Text);
-	cues_add(subtitles, start, end, plain);
 }
 
 /**
@@ -246,19 +189,27 @@ static void cue_read(struct subtitles *subtitles, FILE *file, VCTime start, VCTi
  * @subtitles: the subtitles
  * @name:      the file
  *
+ * A file that gives no cue changes nothing: the subtitles there stay.
+ *
  * Return: 0, ENGINE_ERR_FILE when it does not open or holds no cue.
  */
 LONG subtitles_load(struct subtitles *subtitles, CONST_STRPTR name)
 {
-	FILE *file = fopen((const char *)name, "r");
+	LONG length;
+	char *file = file_read(name, &length);
 	if (file == NULL)
 		return ENGINE_ERR_FILE;
-	subtitles_flush(subtitles);
-	char line[LINE_SIZE];
-	VCTime start, end;
-	while (fgets(line, sizeof(line), file) != NULL)
-		if (times_read(line, &start, &end))
-			cue_read(subtitles, file, start, end);
-	fclose(file);
-	return subtitles->cue_count != 0 ? 0 : ENGINE_ERR_FILE;
+	const char *text = file, *end = file + length;
+	struct subrip_cue cue;
+	ULONG count = 0;
+	for (; subrip_next(&text, end, &cue); count++)
+	{
+		if (count == 0)
+			subtitles_flush(subtitles);
+		char plain[SUBTITLE_TEXT_SIZE];
+		cue_text_plain(plain, sizeof(plain), &cue.text, DMXS_Text);
+		cues_add(subtitles, cue.start, cue.end, plain);
+	}
+	FreeVec(file);
+	return count != 0 ? 0 : ENGINE_ERR_FILE;
 }

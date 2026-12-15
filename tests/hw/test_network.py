@@ -12,23 +12,19 @@ import pytest
 
 from kinoratest import material as films
 from kinoratest import netserver as server
-from kinoratest.player import windows
-from kinoratest.tools import film_info
+from kinoratest.player import ERR_ENDED, ERR_NETWORK, ERR_SEEK
+from kinoratest.tools import (DMXERR_END, DMXERR_NETWORK, DMXERR_SEEK, DMXNE_CERTIFICATE, DMXNE_HOST, DMXNE_REDIRECTS,
+                              assert_every_packet, assert_moved, failure, film_info)
+from kinoratest.windows import windows
 
-DMXERR_END, DMXERR_NETWORK = -5, -9
-DMXNE_HOST, DMXNE_REDIRECTS, DMXNE_CERTIFICATE = -1, -5, -9
-KEY_FRAME = 1
-GOP_MS = 2000                       # the film has a key frame every two seconds
 CUT_BYTES = 1024 * 1024             # /break/ cuts every answer after this much of its body
-FAILED = re.compile(r"open failed: (-?\d+) detail=(-?\d+)")
-ERR_NETWORK = "-7"                  # ENGINE_ERR_NETWORK, as OPEN answers it
 READ_AHEAD_LEAST_S = 5              # read ahead of a film by URL after a few seconds, of the setting's ten
 PACED_RATE = 150 * 1024             # bytes a second from the slow server: the film needs some 290 KB a second
 PACED_OPEN_S = 60                   # the slow server's film starts within this
 PACED_PLAY_S = 12                   # and after this long has buffered
 TLS = re.compile(r"TLSv1\.[23] \S+")  # the version and cipher AmiSSL names
-ERR_ENDED = "-8"                    # ENGINE_ERR_ENDED: an open ended by Stop or Close
 CRAWL_RATE = 2048                   # bytes a second: a film that takes minutes to open
+QUIT_WITHIN_S = 8                   # and how soon the player is gone when it quits meanwhile
 OPEN_SCRIPT = """/* OPEN from a script of its own, its answer kept in a file: the test talks to the port meanwhile */
 options results
 address KINORA
@@ -40,18 +36,9 @@ end
 """
 
 
-def failure(info) -> tuple[int, int]:
-    """The error and detail of an open that failed, as FilmInfo prints them."""
-    found = FAILED.search(info.text)
-    assert found, info.text
-    return int(found.group(1)), int(found.group(2))
-
-
-def assert_every_packet(info, material, name) -> None:
-    """Each stream gave as many packets as ffprobe counts in the file, and the reading ended at its end."""
-    assert info.rc == 0, info.text
-    assert [info.counts[stream] for stream in sorted(info.counts)] == material.packet_counts(name)
-    assert int(info.result["read"]) == DMXERR_END
+def with_password(base: str) -> str:
+    """The server's address with the test user and password in it."""
+    return base.replace("://", f"://{server.USER}:{server.PASSWORD}@")
 
 
 def assert_as_from_the_file(info, device, material, name) -> None:
@@ -76,10 +63,7 @@ def test_every_packet_comes_over_http(device, material, netserver, name):
 def test_a_move_is_a_range_request(device, netserver, seconds):
     """A move goes to the key frame at or before the time, as in a file: the library fetches from there."""
     info = film_info(device, f"{netserver.http}/f/{films.FILM} SEEK {seconds * 1000} PACKETS 12")
-    assert int(info.result["seek"]) == 0, info.text
-    first = next(packet for packet in info.packets if int(packet["stream"]) == 0)
-    assert int(first["flags"], 16) & KEY_FRAME
-    assert seconds * 1000 - GOP_MS <= int(first["pts_ms"]) <= seconds * 1000
+    assert_moved(info, seconds * 1000)
 
 
 def test_the_whole_film_over_http(device, material, netserver):
@@ -93,6 +77,13 @@ def test_a_server_without_ranges_plays_from_the_start(device, material, netserve
     info = film_info(device, f"{netserver.http}/whole/a.mkv ALL")
     assert_every_packet(info, material, "a.mkv")
     assert (info.head["seekable"], info.head["live"]) == ("0", "0")
+
+
+def test_an_index_at_the_end_needs_ranges(device, material, netserver):
+    """An MP4 film with its index behind its pictures: it comes whole from a server that answers range requests, and is
+    refused with DMXERR_SEEK from one that sends every file from its start."""
+    assert_every_packet(film_info(device, f"{netserver.http}/f/b.mp4 ALL"), material, "b.mp4")
+    assert failure(film_info(device, f"{netserver.http}/whole/b.mp4")) == (DMXERR_SEEK, 0)
 
 
 def test_a_body_without_a_length_is_live(device, material, netserver):
@@ -117,6 +108,13 @@ def test_a_broken_connection_is_taken_up_again(device, material, netserver):
     """Every answer's connection is cut after a megabyte: the library asks again from where it broke, each time, and
     every packet comes."""
     info = film_info(device, f"{netserver.http}/break/{CUT_BYTES}/{films.FILM} ALL", timeout=300)
+    assert_as_from_the_file(info, device, material, films.FILM)
+
+
+def test_a_server_away_after_a_break_is_asked_again(device, material, netserver):
+    """As above, and the first request after each cut gets no answer, as from a server still starting: the library
+    tries once more, and every packet comes."""
+    info = film_info(device, f"{netserver.http}/drop/{CUT_BYTES}/{films.FILM} ALL", timeout=300)
     assert_as_from_the_file(info, device, material, films.FILM)
 
 
@@ -160,36 +158,67 @@ def test_the_server_is_said(device, netserver):
 def test_basic_authentication(device, material, netserver):
     """Without the user and password the server answers 401; with them in the address the film comes."""
     assert failure(film_info(device, f"{netserver.http}/auth/a.mkv")) == (DMXERR_NETWORK, 401)
-    with_password = netserver.http.replace("://", f"://{server.USER}:{server.PASSWORD}@")
-    assert_every_packet(film_info(device, f"{with_password}/auth/a.mkv ALL"), material, "a.mkv")
-
-
-def with_password(base: str) -> str:
-    """The server's address with the test user and password in it."""
-    return base.replace("://", f"://{server.USER}:{server.PASSWORD}@")
+    assert_every_packet(film_info(device, f"{with_password(netserver.http)}/auth/a.mkv ALL"), material, "a.mkv")
 
 
 def test_kinora_plays_and_moves_in_a_film_by_url(player, netserver):
     """OPEN takes an address and answers once the film is open; it plays, and a move lands at the key frame before the
     time asked for, fetched from there."""
     player.start()
-    assert player.rexx(f"OPEN {netserver.http}/f/{films.FILM}") == "0"
+    player.open(f"{netserver.http}/f/{films.FILM}")
     assert player.playing_at(2000).error == 0
     player.rexx("SEEK 20000")
-    status = player.playing_at(20000 - GOP_MS)
-    assert status.error == 0 and status.position_ms < 20000 + GOP_MS
+    status = player.playing_at(20000 - films.GOP_MS)
+    assert status.error == 0 and status.position_ms < 20000 + films.GOP_MS
 
 
-def test_stop_ends_an_open(player, device, netserver):
-    """Stop while a film opens ends the open, as Close does: the player stands empty, no failure is told, and the
-    OPEN waiting is answered that the opening was ended."""
+def test_a_paused_film_by_url_moves_and_stands(player, netserver):
+    """A move in a film by URL that stands still: it stands at the key frame before the time asked for, and plays on
+    from there. STATUS says the time asked for until that key frame is shown."""
     player.start()
+    player.open(f"{netserver.http}/f/{films.FILM}")
+    player.playing_at(1000)
+    player.rexx("PAUSE")
+    player.rexx("SEEK 29000")
+    status = player.wait_for(lambda s: 29000 - films.GOP_MS < s.position_ms < 29000, 20, "the key frame shown")
+    assert status.state == "PAUSED"
+    time.sleep(1)
+    assert player.status().position_ms == status.position_ms
+    player.rexx("PLAY")
+    assert player.playing_at(status.position_ms + 2000).error == 0
+
+
+def open_slowly(player, device, netserver) -> str:
+    """Have a script of its own OPEN a film that takes minutes to, and wait until it is opening.
+
+    Return: the file the script writes the answer to."""
     script, answer = f"{device.ram}/open.rexx", f"{device.ram}/open.answer"
     url = f"{netserver.http}/paced/{CRAWL_RATE}/{films.FILM}"
     device.upload_bytes(script, OPEN_SCRIPT.format(url=url, answer=answer).encode())
     device.delete(answer)
     device.exec(f"Run >NIL: SYS:Rexxc/rx {script}", timeout=15)
     player.wait_for(lambda s: s.state == "OPENING", 20, "the film opening")
+    return answer
+
+
+def test_the_port_answers_while_a_film_opens(player, device, netserver):
+    """While a film opens there is no film to move in or to tell of, and the port says so at once; QUIT ends the open
+    and the player."""
+    player.start()
+    open_slowly(player, device, netserver)
+    for command in ("STATISTICS", "TRACKS", "CHAPTERS", "SEEK 5000", "PAUSE"):
+        player.rexx(command)
+    assert player.status().state == "OPENING"
+    began = time.time()
+    player.quit()
+    assert time.time() - began < QUIT_WITHIN_S
+
+
+def test_stop_ends_an_open(player, device, netserver):
+    """Stop while a film opens ends the open, as Close does: the player stands empty, no failure is told, and the
+    OPEN waiting is answered that the opening was ended."""
+    player.start()
+    answer = open_slowly(player, device, netserver)
     player.rexx("STOP")
     status = player.wait_for(lambda s: s.state == "EMPTY", 20, "the open ended")
     assert status.error == int(ERR_ENDED)
@@ -206,15 +235,15 @@ def test_kinora_names_the_server_in_the_statistics(player, netserver):
     """STATISTICS names the server that answered: its name and port, its address, the protocol."""
     player.start()
     host = urlsplit(netserver.http)
-    assert player.rexx(f"OPEN {netserver.http}/f/{films.SHORT}") == "0"
+    player.open(f"{netserver.http}/f/{films.SHORT}")
     player.playing_at(500)
-    assert f"Server: {host.netloc} ({host.hostname}), HTTP/1.1" in player.rexx("STATISTICS").splitlines()
+    assert player.statistics()["Server"] == f"{host.netloc} ({host.hostname}), HTTP/1.1"
 
 
 def test_kinora_reads_a_film_by_url_ahead(player, netserver):
     """A film by URL is read ahead by the setting's ten seconds, not the second a file is: STATISTICS says how far."""
     player.start()
-    assert player.rexx(f"OPEN {netserver.http}/f/{films.FILM}") == "0"
+    player.open(f"{netserver.http}/f/{films.FILM}")
     player.playing_at(1000)
     time.sleep(4)
     statistics = player.rexx("STATISTICS")
@@ -224,9 +253,12 @@ def test_kinora_reads_a_film_by_url_ahead(player, netserver):
 
 
 def test_kinora_says_why_a_film_by_url_does_not_open(player, netserver):
-    """OPEN answers a server's error and a certificate that does not verify as the requester says them."""
+    """OPEN answers a server's error, a film the server cannot send as it has to be read, and a certificate that does
+    not verify, as the requester says them."""
     player.start()
     assert player.rexx(f"OPEN {netserver.http}/status/404") == f"{ERR_NETWORK} The server has no such film."
+    assert player.rexx(f"OPEN {netserver.http}/whole/b.mp4") == \
+        f"{ERR_SEEK} Its index is at its end, but the server sends files only from the start."
     answer = player.rexx(f"OPEN {netserver.https}/f/{films.SHORT}")
     assert answer.startswith(f"{ERR_NETWORK} The server's certificate does not verify"), answer
 
@@ -235,7 +267,7 @@ def test_a_film_with_a_password_stays_out_of_the_recent_films(player, netserver)
     """A film opened with a user and password in its address plays, is not kept among the recent films, and the
     playlist shows its address without the password."""
     player.start()
-    assert player.rexx(f"OPEN {with_password(netserver.http)}/auth/{films.SHORT}") == "0"
+    player.open(f"{with_password(netserver.http)}/auth/{films.SHORT}")
     player.playing_at(500)
     recent = player.rexx("RECENT")
     assert "/auth/" not in recent, recent
@@ -248,7 +280,7 @@ def test_a_slow_server_buffers_and_plays_on(player, netserver):
     """A server slower than the film: it buffers (the picture stands until three seconds are read ahead) and plays on,
     without an error."""
     player.start()
-    assert player.rexx(f"OPEN {netserver.http}/paced/{PACED_RATE}/{films.FILM}") == "0"
+    player.open(f"{netserver.http}/paced/{PACED_RATE}/{films.FILM}")
     player.playing_at(1000, timeout=PACED_OPEN_S)
     time.sleep(PACED_PLAY_S)
     statistics = player.rexx("STATISTICS")

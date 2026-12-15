@@ -14,7 +14,15 @@ paths; the source files say the rest. What a user sees is in the [README](../REA
 - **Machines:** the Pi 4 and the CM4, where everything is tested; the Pi 3 with H.264 only,
   untested for want of one. Machines without `videocodec.library` are out of scope for good.
 - **Files:** local ones, and those on the network through smb2fs. Matroska and WebM, MP4 and
-  QuickTime, MPEG transport and programme streams (VCD and DVD files), AVI.
+  QuickTime, MPEG transport and programme streams (VCD and DVD files), AVI; MP3, AAC (ADTS), Ogg
+  (Vorbis, Opus) and FLAC sound files. Playlist files (`.pls`, `.m3u`, `.m3u8`) put their
+  entries in the playlist (11).
+- **Over the network:** films over HTTP and HTTPS, and internet radio (Icecast, SHOUTcast) with
+  its station's name and the title playing; a playlist an address answers with (a radio's
+  link, a TV channel list) puts its entries in the playlist, by their titles (4.1, 6.6).
+  HLS, recorded and live, in transport stream or fragmented MP4 segments, an audio rendition of
+  its own too; of a master playlist's variants the one that fits the screen and the decoders
+  (4.2).
 - **Video:** H.264 and H.265, decoded by the Pi's hardware. What the hardware does not decode
   is refused with a plain message, not shown wrongly: 10-bit H.264, H.264 above 1080p, and
   10-bit H.265 above 1080p. 10-bit H.265 up to 1080p plays, without tone mapping, so HDR
@@ -131,24 +139,33 @@ What the build needs:
   options the build never runs one, so naming the cross compiler satisfies it;
 - `--disable-everything`, no threads, no assembly (`--disable-asm --disable-inline-asm`), no
   network, `--target-os=none`;
-- three patches: static alignment capped at 4 bytes, which is all Amiga hunk objects give; an
+- five patches: static alignment capped at 4 bytes, which is all Amiga hunk objects give; an
   option of the AC-3 and E-AC-3 decoders, `normalize_downmix` (on by default, as upstream), that
-  leaves a mix down at its sources' levels (section 5); and IDCTs laid out for Emu68
-  (`libavcodec/m68k/`, section 14);
+  leaves a mix down at its sources' levels (section 5); IDCTs laid out for Emu68
+  (`libavcodec/m68k/`, section 14); and two in `hls.c` (4.2): the protocol of an address it opens
+  taken from the address's text under a caller's `io_open`, and its streams parsed for their
+  headers, which gives their sizes without decoders;
 - gcc's incompatible-pointer error turned back into a warning (`int32_t` is `long` here);
-- prototypes for `mkstemp` and `usleep`, and our own three `__atomic_*_4` helpers.
+- prototypes for `mkstemp` and `usleep`;
+- gcc's `libatomic`, for the 4-byte atomics the compiler does not make inline;
+- `HAVE_USLEEP` set in `config.h` after configure, whose test the `usleep` prototype fails:
+  without it `av_usleep()` returns at once, and HLS's wait for a live playlist's next version
+  spins at full speed. libnix's `usleep()` waits on the caller's process port, as `Delay()` does.
 
 What shapes the libraries:
 
 - **One task at a time.** A thread-less FFmpeg must not be entered by two tasks at once. Each
-  FFmpeg binary takes one semaphore around every call into FFmpeg, and the atomic helpers run
+  FFmpeg binary takes one semaphore around every call into FFmpeg, and libatomic's calls run
   under `Forbid()`.
 - **FFmpeg inside a shared library.** libnix's library start-up gives the resident tag and the
   standard vectors, nothing else. What a program's start-up code would do, the library does
   itself: it defines `SysBase` and the heads of libnix's init, exit and library lists, opens
   the libraries on that list (dos, locale, utility, mathieeedoubtrans), runs the init functions
   by priority when it is loaded and the exit functions when it is expunged, and supplies
-  `exit()` and `abort()`, which return to the library's entry and fail the call.
+  `exit()` and `abort()`, which return to the library's entry and fail the call. The start-up's
+  resident tag has a fixed version of 0, and the loader compares the version a caller asks for
+  with the tag's before the library's init runs; the build writes the library's version into
+  the tag after the link (`scripts/romtag-version.py`).
 - **libnix stays.** FFmpeg calls about a hundred C library functions: some thirty of maths, the
   string and memory ones, `snprintf`/`vsnprintf`/`sscanf`, the `strto*` family, `qsort`, time
   conversion, `malloc`, and a little stdio and POSIX file I/O through its logging and file
@@ -204,14 +221,15 @@ default):
   material made from parts of Tears of Steel (CC-BY) that the tests never use, and `PgoDump`
   for each binary. The host merges the streams (`gcov-tool merge-stream`) into `.gcda` files,
   kept in the repository under `profiles/<configuration>/`, with a stamp of what they were made
-  from: the FFmpeg commit, the patches, the flags.
+  from: the FFmpeg commit, the patches, the flags, the compiler's commit (the build image
+  records it in its toolchain's `etc/SOURCES`).
 - `USE` copies them beside the objects and compiles with `-fbranch-probabilities`. A profile
-  belongs to one FFmpeg source and set of flags: gcc checks each function's file, line and
-  shape against it and stops the build at a mismatch, and the build stops before that when
-  the stamp differs. Moving FFmpeg, changing a patch or a flag means training again, a
-  hardware round, or building with `OFF` meanwhile. Code no training reached is laid out as
-  cold (Theora untrained: 10 % slower than without a profile), so every codec and container
-  offered is in the training.
+  belongs to one FFmpeg source, set of flags and compiler: gcc checks each function's file,
+  line and shape against it and stops the build at a mismatch, and the build stops before that
+  when the stamp differs. Moving FFmpeg, changing a patch, a flag or the compiler means
+  training again, a hardware round, or building with `OFF` meanwhile. Code no training reached
+  is laid out as cold (Theora untrained: 10 % slower than without a profile), so every codec
+  and container offered is in the training.
 - The instrumented and the profile-guided builds compile the same files at the same paths,
   line for line, so the generate build's extras (the private call, the writer) are in files of
   their own and in a macro within a line, never an extra line of a file both compile.
@@ -235,11 +253,11 @@ same way.
 
 ## 4. `demuxer.library`
 
-Opens a file, describes its streams, and returns its packets in file order, each stream's in
-the order it is decoded.
+Opens a file, or one over HTTP or HTTPS (4.1), describes its streams, and returns its packets in
+file order, each stream's in the order it is decoded.
 
 ```c
-struct DMXSource *DMX_OpenTagList(struct TagItem *tags);   /* DMXA_FileName or DMXA_ReadHook */
+struct DMXSource *DMX_OpenTagList(struct TagItem *tags);   /* DMXA_FileName or DMXA_URL */
 VOID  DMX_Close(struct DMXSource *source);
 LONG  DMX_GetInfo(struct DMXSource *source, struct DMXInfo *info);
 LONG  DMX_GetStream(struct DMXSource *source, ULONG index, struct DMXStream *stream);
@@ -257,10 +275,27 @@ LONG  DMX_GetChapter(struct DMXSource *source, ULONG index, struct DMXChapter *c
   configuration for that, and open lone MPEG-1, MPEG-2 and MPEG-4 video files as well. AVI keeps
   its index at the file's end, read at the open; a file whose streams are not interleaved is read
   by the index, the reader seeking back and forth between them.
+- **Sound files,** the ways a radio's stream comes, which open from a disk too: MP3 (`mp3`), AAC
+  in ADTS (`aac`), Ogg with Vorbis, Opus or FLAC (`ogg`, chained links too), FLAC (`flac`). AAC
+  in ADTS says no channels at the open, and for HE-AAC half the sample rate (its header does not
+  tell HE-AAC from plain AAC, and the library holds no decoder to ask): the decoder finds them
+  in the first frame. A frame's length is right either way, half the rate with half the samples,
+  and patch 0008 has the parser give it, as it does AC-3's: the packets of an AAC file or radio
+  have their times from it, and so have those a transport stream leaves untimed.
+- **Titles:** `DMXInfo` names the station (`Name`) and what plays (`Title`, "artist - title"
+  from the tags, UTF-8), and counts the title's changes (`TitleCount`); the first packet read
+  after a change is marked `DMXPF_InfoChanged`, and `DMX_GetInfo()` then says the new one. A
+  file's title is its tags'; an Ogg stream's changes with each chained link's comments, which
+  FFmpeg flags as metadata updated; a radio's comes from ICY (4.1) and wins over the tags.
 - **Structures** begin with a `Size` field and grow only at the end, as in
   `videocodec.library`.
 - **Times** are `VCTime` (microseconds, 64-bit), so a packet's time passes to the decoder
-  unchanged.
+  unchanged. They count from the film's start: a transport stream cut from a broadcast, a DVD's
+  later `.vob` or an HLS film starts anywhere, at hours even, and its length alone would not say
+  where in it a time is. Chapters and `DMX_Seek()` count the same way. The start is FFmpeg's
+  `start_time`, taken for the formats whose times may start anywhere (`AVFMT_TS_DISCONT`). Other
+  containers count from 0 themselves, and without a decoder FFmpeg may miss the start of a
+  Matroska video and name its sound's.
 - **A stream** carries its kind (video, audio, subtitle), a codec number, the FourCC, the
   language and title, the codec configuration bytes, and per kind: picture size, pixel aspect
   and frame rate, or sample rate, channels, bits and the coded block's size (`BlockAlign`,
@@ -281,6 +316,11 @@ LONG  DMX_GetChapter(struct DMXSource *source, ULONG index, struct DMXChapter *c
   - A packet the file gives no presentation time has the decode time of the stream's next
     reference picture, MPEG's own rule (FFmpeg's `AVFMT_FLAG_GENPTS`): transport and programme
     streams time their pictures only now and then. Not in AVI, whose times are frame numbers.
+    FFmpeg follows the rule only for a stream it knows to be decoded a picture late, which it
+    learns by decoding, and the library has no video decoders: patch 0006 has the parser say so
+    at an MPEG-1 sequence header, as MPEG-2's sequence extension did already. Without it, an
+    untimed picture of an MPEG-1 stream without B-pictures took its own decode time, the time of
+    the picture before it.
   - MPEG-1, MPEG-2 and MPEG-4 Part 2 send a B-picture after both its references and show it
     before the later one. Where the times come in decode order (AVI's frame numbers, Matroska
     made from AVI or by libxvid, the B-picture DivX packs beside a P-picture), they are put in
@@ -290,10 +330,9 @@ LONG  DMX_GetChapter(struct DMXSource *source, ULONG index, struct DMXChapter *c
     earlier ones. A run whose B-pictures come earlier is as the file says, so no other file is
     changed. The picture's type is read from its header (MPEG-4's VOP, MPEG-1's and MPEG-2's
     picture header). Such a stream's packets come a run at a time, a few behind the others.
-  - After the open and every move, a stream's packets before its first I-picture are dropped,
-    and so are the B-pictures between it and the next reference, which in an open group of
-    pictures are decoded from a picture before the move. A programme stream's moves land
-    between key frames, and it marks no key frame: I-pictures are marked here.
+  - A programme stream marks no key frame: I-pictures are marked here. With the packets before
+    the first one (below), the B-pictures between it and the next reference are dropped, which
+    in an open group of pictures are decoded from a picture before the move.
 
   H.264 in AVI keeps AVI's times: its reordering goes deeper than one step, and with B-pictures
   its pictures would come out of order (rare in AVI). Encoders that write their delay into the
@@ -302,13 +341,284 @@ LONG  DMX_GetChapter(struct DMXSource *source, ULONG index, struct DMXChapter *c
 - **A packet** has data, length, stream index, presentation and decode time, duration, and flags
   (key frame, corrupt). Its memory belongs to the library until released.
 - **`DMX_Seek`** goes to the key frame at or before the time; the answer names the time it
-  reached. A programme stream has no index: FFmpeg's move goes by its times and lands between
-  key frames, and the video goes on from the next I-picture, up to a group of pictures (half a
-  second on a DVD) after the time asked for, while its sound starts earlier (6.4).
-- **File access** is ours: FFmpeg's I/O callbacks call one small reader (section 9).
-  `DMXA_ReadHook` lets a caller supply its own.
+  reached. Transport and programme streams have no index: FFmpeg's move goes by their times and
+  lands between key frames. So the library looks for the key frame itself (`demuxer_move.c`): it
+  lands a second before the time, reads up to the time, and goes to the last key frame it
+  passed; if it passed none, it tries from 4 s and then from 16 s before. TV channels and DVDs
+  have one every second or two, so a move reads a second or two of the film more. The film's
+  start is found by its position: FFmpeg goes by decode times, the first picture is decoded
+  before the time it is shown, and a move to the start landed behind it. A stream without a key
+  frame in those 16 s goes on from the next one after the time.
+- **The video starts at a key frame,** after the open and every move: the packets before it are
+  dropped, as its decoder would draw them over nothing or wait for the key frame itself, the old
+  picture standing still meanwhile. MPEG-1, MPEG-2 and MPEG-4 Part 2 have this from their
+  pictures' types (above), the other codecs from FFmpeg's key flags (`key_frame_awaited()`). A
+  stream that marks none goes on after 300 packets.
+- **Calls that never wait:** `DMX_GetInfo()`, `DMX_GetStream()` and `DMX_GetChapter()` answer
+  from descriptions the open made, and `DMX_SelectStreams()` takes effect at the next read or
+  move. None of them waits for FFmpeg's lock, which a read holds while it waits on the network,
+  so a player can ask about a film while its reader waits. Only a film's title changes after the
+  open: that and the selection are under a lock of the source's own, held for moments.
+- **File access** is ours: FFmpeg's I/O callbacks (`demuxer_io.c`) read a file through
+  dos.library (`demuxer_file.c`, section 9).
 - **One library, one implementation**, not a frontend with backends. The API is the part meant
   to last if a second implementation ever appears.
+
+### 4.1 Opened by URL
+
+A film can come over HTTP or HTTPS (`DMXA_URL` in place of `DMXA_FileName`). FFmpeg stays
+`--disable-network`: the library fetches the bytes itself, with libcurl in a process of its own,
+and hands them to FFmpeg's I/O callbacks as a file's (`demuxer_net.h`).
+
+```c
+source = DMX_OpenTags(DMXA_URL, "https://host/film.mkv", DMXA_ErrorPtr, &error,
+                      DMXA_DetailPtr, &detail,               /* DMXNE_* or the HTTP status */
+                      DMXA_BreakSignals, SIGBREAKF_CTRL_C,   /* end a wait: DMXERR_BREAK */
+                      DMXA_TrustAll, FALSE,                  /* TRUE: a certificate that does not verify */
+                      DMXA_UserAgent, NULL, TAG_DONE);       /* NULL: "demuxer.library/<version>" */
+```
+
+- **What it needs:** a TCP/IP stack (`bsdsocket.library` 4; `DMXNE_STACK` without it) and
+  AmiSSL 6.1 or later, a mandatory part of the install (`DMXNE_AMISSL`; user, 2026-12-01), for
+  plain HTTP too: curl built for AmiSSL calls OpenSSL from `curl_global_init()`
+  (`OPENSSL_init_ssl()`, and `RAND_bytes()` for its hash tables' seed), for random numbers and
+  from every `curl_easy_cleanup()` (`OSSL_LIB_CTX_free()`), and its MD5 and SHA-256 (Digest) are
+  OpenSSL's, so without AmiSSL each would be a call through a NULL base. AmiSSL is opened for the
+  OpenSSL 4 interface (`AMISSL_V4xx`), which 6.1 and every later 6.x give.
+- **A process per source** (`demuxer_net_process.c`; its requests: `demuxer_net_transfer.c`, what a
+  server answers: `demuxer_net_answer.c`; the side that calls it: `demuxer_net.c`), started by the
+  open and named after the caller's task with " network" behind, at its priority (6.1). A
+  `bsdsocket.library` base belongs to the process that opened it (Roadshow serves no
+  other), AmiSSL keeps its state per task, and a name lookup blocks: so the process owns every
+  socket, its part of AmiSSL and its curl handles, and the caller only reads a ring.
+- **Whose bases:** a shared library has one copy of its globals. libcurl and the process's file
+  are compiled with `net_context.h` included first (gcc `-include`): `bsdsocket.library`'s
+  inline calls and `errno` go through `SysBase->ThisTask->tc_UserData` to the process's own
+  context, its socket base and its errno, which the stack (`SBTC_ERRNOLONGPTR`) and AmiSSL
+  (`AmiSSL_ErrNoPtr`) write. AmiSSL's bases are the library's, one set shared, as AmiSSL's SDK
+  asks: the first process opens AmiSSL and calls `curl_global_init()`, each later one calls
+  `InitAmiSSL()` with its own socket base and errno; leaving, each calls `CleanupAmiSSL()`, and
+  the last `curl_global_cleanup()` and `CloseAmiSSL()`, all under a semaphore of the library's.
+  libnix's `malloc()`, which curl uses, has a semaphore of its own.
+- **The process's loop:** the reader's requests (a move, room again, the close), then
+  `curl_multi_perform()`, the finished transfers, then `WaitSelect()` on curl's sockets and
+  time-out (`curl_multi_fdset()`, `curl_multi_timeout()`) with the command signal in its mask;
+  never `curl_multi_wait()`, which waits without Exec's signals. The socket base's break mask is
+  a signal of its own, sent with the close to end a name lookup (curl's blocking resolver).
+- **The ring** (`demuxer_net_channel.c`): 1 MiB between the process and the reader, one for each
+  channel (an address being read, 4.2), under the channel's lock. curl's
+  write callback copies the body in; while the ring is full it pauses the transfer
+  (`CURL_WRITEFUNC_PAUSE`), and the reader has the process go on (`curl_easy_pause()`) once
+  256 KiB are free. curl leaves a paused transfer out of its stall time-out. The reader, inside
+  FFmpeg's lock, copies out and waits only while the ring is empty: for a signal of its own the
+  process sends, and for the caller's break signals (`DMXA_BreakSignals`), which end the wait
+  with `DMXERR_BREAK` and are cleared, as FFmpeg's interrupt callback ends FFmpeg's own waits.
+  A break a wait took is kept until `DMX_Seek()`: FFmpeg goes on after some failed reads
+  (a demuxer seeks to find its place again, hls passes over a segment), so every read, move
+  and open after it, and the interrupt callback, answer it at once, and the call fails with
+  `DMXERR_BREAK` however FFmpeg came out. Without that, a close during an open went on at the
+  server's pace.
+- **Why a read failed:** FFmpeg only knows that it did, and first gives out the packets it still
+  has. So the library keeps the reason (`DMXSource.failure`) until bytes arrive again, and the
+  call that FFmpeg ends answers with it: a server that breaks off is `DMXERR_NETWORK` and a disk
+  that cannot be read `DMXERR_FILE`, with DOS's reason in `IoErr()`, not the film's end. Bytes that
+  came but make no sense are `DMXERR_FORMAT`. A refused move is not kept, as FFmpeg tries some only
+  to see whether they work.
+- **Every transfer asks for a range** from where the reader stands (`Range: bytes=N-`, the first
+  from 0): a server that answers 206 can be moved in, its size from `Content-Range`; one that
+  answers 200 sends the whole resource, which is read from its start (and dropped up to the
+  place asked for), and the source cannot be moved in. A body with no length is live
+  (`DMXIF_Live`).
+- **Moves** (FFmpeg's seek callback): within the ring, its bytes up to there are dropped; up to
+  512 KiB past it, read through; anywhere else, a new transfer from there. A generation number
+  counted up by each new transfer tells the old one's bytes, which are dropped, from the new
+  one's. A move to the end makes no request.
+- **An MP4 film with its index at the end,** as most programs write it, cannot play from a
+  server without ranges: there is no way back from the index to the first picture. FFmpeg read
+  through the whole film to the index, and the film then ended with nothing shown. Patch 0010
+  refuses it where its samples begin before the index has come, and the open fails at once with
+  `DMXERR_SEEK`. No other container goes back while it opens or plays.
+- **Requests:** `GET` with the User-Agent; redirects followed, eight at most
+  (`DMXNE_REDIRECTS`); `http` and `https` only, redirects too; a user and password in the
+  address as Basic or Digest authentication, to that host only; an error status ends the
+  transfer (`CURLOPT_FAILONERROR`) and is the detail. 10 s to connect, 20 s with nothing
+  received (`DMXNE_TIMEOUT`).
+- **A connection that breaks** in a body is taken up where it broke, by a range request, up to
+  three times a second apart (the count starts again once bytes come); a try that cannot
+  connect counts as one, so a server that restarts or a WLAN that drops out has that long to
+  come back. A live body is asked for as the first time and goes on from the stream's present,
+  and so does a radio's that ends (a radio is an answer with ICY in it: servers end their
+  listeners' connections when they restart). Any other body without ranges fails
+  (`DMXNE_CLOSED`). The open's request, or a move's, that gets no answer fails at once.
+- **ICY** (Icecast, SHOUTcast): every request asks for it (`Icy-MetaData: 1`). `icy-metaint` and
+  `icy-name` come from curl's header callback; the ICY layer (`parsers/icy.c`, plain C, tested
+  on the host) takes the blocks out of the body in the write callback, so the demuxer reads
+  only the sound: after every n bytes a length byte L, then L×16 bytes, L = 0 for unchanged;
+  `StreamTitle='...';` ends at `';`. Neither says its character set: UTF-8's characters are
+  kept, and any other byte is taken as one of ISO-8859-1 and made UTF-8 (`parsers/utf8.c`, as
+  for every text of unknown origin: playlists, tags, SubRip). SHOUTcast 1's `ICY 200 OK` is no HTTP
+  to curl: under `CURLOPT_HTTP09_ALLOWED` its headers come as the body's start and the layer
+  reads them there; a body that starts with neither fails (`DMXNE_PROTOCOL`).
+- **A title names the sound from where its block stood:** the process notes it with that
+  place in the resource, and it becomes the source's title when a packet from there on is read
+  (`AVPacket.pos`), not when it came into the ring, up to a megabyte ahead. Sixteen wait at
+  most; past that the oldest is taken early.
+- **A playlist in a stream's place** (`demuxer_url.c`): the body's first 4 KiB tell, by content
+  (`parsers/playlist.c`; neither the name nor the type can be trusted): a `.pls`
+  (`[playlist]`), an M3U (`#EXTM3U`, or a first line, comments aside, that is an address) without
+  HLS's tags.
+  It is read whole, 128 KiB at most (a longer one cut to its whole lines, a few hundred
+  entries). A caller that has a list of its own to put the entries in asks for the playlist's
+  text with `DMXA_PlaylistText`: it gets the one its address answers with, and the open fails
+  with `DMXERR_PLAYLIST`. The library does not read the entries for it: the player reads a
+  playlist from a disk too, and so has one way for both (11). Otherwise the `http://` and
+  `https://` entries are opened in order; the first that opens is the source, and when none
+  does the open fails as the last did. An entry may be a playlist again, followed, two deep at
+  most (`DMXNE_PLAYLIST`). All are opened in the source's one session, so
+  an entry on the playlist's own server comes over the same connection. An M3U with HLS's tags
+  (`#EXT-X-TARGETDURATION`, `#EXT-X-STREAM-INF`, `#EXT-X-MEDIA`) is a film, for FFmpeg's `hls`
+  demuxer.
+- **TLS through AmiSSL:** certificates from `AmiSSL:Certs`, checked with the server's name
+  (`DMXNE_CERTIFICATE`; `DMXA_TrustAll` turns both checks off); ChaCha20-Poly1305 offered first,
+  half again as fast as AES-GCM on the 68k, which AmiSSL has no assembly for.
+- **Closing** returns at once: the close tells the process to go and sends its break signal. The
+  process frees the session and its channels when its call comes back. It holds the library open
+  from its start until its last instruction (`CloseLibrary()` with `Forbid()` on), so the
+  library is never expunged under a process.
+- **libcurl** (`external/curl`, curl's licence, MIT-style) is built by its own CMake as an
+  external project of `demuxer/CMakeLists.txt`: static, HTTP and HTTPS only, cookies, proxies,
+  `.netrc` and the rest switched off, `poll()` off so that curl waits in `select()`, which it
+  makes `WaitSelect()`. On AmigaOS curl's CMake links its checks with clib2's `net` library; an
+  empty one stands in for libnix, for the checks only. AmiSSL's SDK comes from the
+  build image's toolchain (`KINORA_AMISSL_INCLUDE_DIR` and `KINORA_AMISSL_LIBRARY_DIR` name
+  another); its stub library gives the OpenSSL calls curl passes by
+  address, and `demuxer_net_shims.c` the one AmiSSL 6.1 dropped (`X509_get_pubkey()`). curl adds
+  some 290 KB to the library (1.65 MB). libnix's socket library is never linked: its constructor
+  puts a base of its own in `SocketBase`, and its calls take libnix's descriptors (given curl's,
+  it crashed the CM4).
+- **What the network costs** (probes, 2026-12-01; Executive's `Stat` around each run, so the
+  whole machine's CPU):
+  - **The PI4, wired, our lwIP:** plain HTTP 115 MB/s, the line's rate, at 60 to 70 % of the
+    CPU: 5 to 6 ms of CPU a MB, half a percent at 8 Mbit/s. TLS 1.3 is bound by the CPU:
+    AES-128-GCM 9.9 MB/s, ChaCha20-Poly1305 15.2 MB/s (AmiSSL has no 68k AES code), so HTTPS at
+    8 Mbit/s takes 6.5 % of the CPU with ChaCha20 and 10 % with AES-128-GCM, 4K at 25 Mbit/s
+    20 % and 32 %. A TLS 1.3 handshake with X25519 takes 80 to 100 ms with an RSA-2048
+    certificate, 100 to 125 ms with P-256, a process's first 160 ms.
+  - **The CM4's WiFi (WiFiPi):** 4.6 to 4.9 MiB/s flat out at 54 % of the CPU, some twenty
+    times the wired link's cost a byte (the driver's). A stream's pace holds: at 1 MiB/s every
+    second came within 94 % of the rate, the longest gap between two reads 164 ms, at 19 % of
+    the CPU; at 3 MiB/s 44 %. TLS flat out: AES-128-GCM 3.9 MiB/s, ChaCha20 4.7, the CPU full;
+    handshakes 95 to 170 ms. So the link stalls for a fifth of a second at most (the read-ahead's
+    ten seconds are for servers far away), and its CPU is the cost: a 1080p HTTPS stream takes
+    25 to 30 % of the CPU over WiFi, a 4K one 65 to 75 %, which the variant that fits a 1080p
+    screen (4.2) stays clear of.
+  - **libcurl over the bare sockets:** the same rates (plain 4.9 MiB/s, ChaCha20 4.3, AES-128-GCM
+    3.8 on the CM4's WiFi), a little more CPU (13.4 % for each MiB/s against 12.8). TLS sessions
+    are resumed: a new connection's handshake 100 ms, then 60.
+  - **AmiSSL:** `OpenLibrary()` of an amisslmaster by its path gives the one already in memory,
+    so a 6.1 beside an installed 5.x is not taken: Kinora needs 6.1 installed.
+- **How the server was reached:** when the answer comes, the process takes the server's name (and a
+  port the address names; curl's URL API, no user or password), its IP address, the protocol
+  (`HTTP/1.1`, `HTTP/1.0`, `ICY` for SHOUTcast 1) and, over HTTPS, TLS's version and cipher
+  (`CURLINFO_TLS_SSL_PTR`, AmiSSL's `SSL_get_version()` and `SSL_CIPHER_get_name()`); `DMXInfo`
+  says them (`Server`, `Address`, `Protocol`, `Encryption`).
+- **FilmInfo** takes an `http://` or `https://` address (`TRUSTALL` for a certificate that does
+  not verify) and says `network=` and `live=`, the station and the title (`name:`, `title:`),
+  how the server was reached (`server:`, `address:`, `protocol:`, `encryption:`);
+  a network that fails while it reads is told by `network detail=`;
+  `READ n` reads n packets of a stream without end, each new title printed with the packet
+  that brought it; `PLAYLIST` asks for a playlist's text (`DMXA_PlaylistText`) and lists
+  its entries (`entry n: address= title=`). The suite's network tests (`test_network.py`, `test_radio.py`) run it
+  against `tests/kinoratest/netserver.py` on the PC, which serves the test material with and
+  without ranges, in chunks, behind redirects, cut every megabyte
+  (also with the next request left unanswered), behind Basic authentication, over HTTPS with a
+  certificate of its own, as an Icecast or SHOUTcast radio without end (the file over and over,
+  its titles changing), and behind playlists.
+
+### 4.2 HLS
+
+An HLS stream opens by its playlist's address, or a local `.m3u8`: FFmpeg's `hls` demuxer reads
+it (with `mpegts`, `mov`, `aac`, `ac3` and `eac3` for its segments), and the library opens what
+it names.
+
+- **What `hls` opens goes through the library** (`demuxer_hls.c`): the format's `io_open` opens
+  `http://` and `https://` addresses on channels of the source's session, which a playlist from
+  a disk starts with the first address it names; and paths as files, only
+  for a playlist from a disk (one that came over the network names no file of this machine's).
+  A playlist from a disk takes the caller's break signals and detail pointer as an address
+  does. It answers `hls` alone and never writes. A byte range comes as the options `offset` and
+  `end_offset` (a `Range` from one to the other), and the channel's positions count from the
+  resource's start, as `hls`'s seeks do. Patch 0004: `hls.c` looks an
+  address's protocol up among FFmpeg's own, of which this FFmpeg has none (`--disable-network`);
+  under a caller's I/O it takes it from the address's text.
+- **One process, its connections kept** (`demuxer_net.h`): the channels of a source are served
+  by its one network process, each with a curl handle on its multi handle, whose connection
+  cache and TLS sessions they share. A channel joins through the session's list and is freed
+  when closed. The source closes the session last, and the process ends; until then it keeps
+  running, also between one segment's close and the next's open.
+- **What FFmpeg asks the I/O context:** `location`, the address that answered, against which
+  `hls` resolves a playlist's relative addresses, and `mime_type`, the answer's type. The
+  context's class leads `av_opt_get()` to its input, whose class holds the two; the source's own
+  input answers them too, and the film's address or path is the format's URL.
+- **A playlist is known by its content** (`parsers/playlist.c`), and FFmpeg is told the format:
+  its own probe wants an address that ends in `.m3u8` or the right type, and many servers give
+  neither.
+- **A move** goes to the key frame that starts the segment holding the time asked for. `hls.c`
+  works out where a segment starts from the playlist's lengths, which servers round, and dropped a
+  key frame decoded earlier than that: the film went on a segment later, and from its last
+  segment nothing came. Patch 0009 takes the segment's first key frame whatever its time.
+- **The streams' sizes:** `hls.c` copies its nested demuxer's stream parameters before a packet
+  was parsed and leaves the rest to `avformat_find_stream_info()`, which without decoders learns
+  nothing. Patch 0005 has its streams parsed for their headers, so a picture's size comes from
+  the parser, as in a transport stream read alone.
+- **A master's variants** (`demuxer_hls.c`, `parsers/hls.c`): FFmpeg's `hls` opens the first
+  segment of every variant and rendition before its first packet, 4K ones among them. So the
+  library reads a master itself (up to 256 KiB): each variant's bandwidth, picture, frame rate,
+  codecs (`parsers/hls_codecs.c` reads `CODECS`, RFC 6381: H.264's profile_idc and H.265's
+  general_profile_idc give the bit depth), described as `struct DMXVariant` to the caller's
+  `DMXA_VariantHook`, which answers the one to play (the highest bandwidth without a hook). FFmpeg then reads a master with that variant
+  alone, the renditions of its audio and video groups with it, subtitles (WebVTT, not read) and
+  closed captions left out, from memory under the master's address. Dolby Vision's profile 5 counts
+  as a codec of its own (`DMXV_Other`): it is H.265, but in colours a plain decoder shows green and
+  purple. `DMXInfo` says the variants and the one playing. A media playlist, and a
+  master too large, go to FFmpeg as they are.
+- **Live:** `hls` loads a live playlist again after its target duration and starts three
+  segments from its end; its waits check the interrupt callback, so the caller's break signals
+  end them. A live stream is `DMXIF_Live`. Patch 0007: a load that fails is let pass, up to five
+  in a row, so that a lost request does not end a channel; `hls` goes on with the segments it
+  knows and asks again after half the target duration. The sixth ends the stream with the
+  network's error.
+- **A live stream's times run on where the server's times jump** (`demuxer_timeline.c`): an encoder
+  restarted, an advertisement or a "no signal" picture spliced in from a file of its own. A
+  transport stream's clock has 33 bits, and FFmpeg takes a time far below the stream's first for
+  it gone round and adds 2^33 ticks (26.5 hours): a channel that switched to such a picture
+  froze, the engine waiting a day for the next picture's time while its clock ran. As FFmpeg's
+  `ffmpeg` tool does for the formats whose times may jump (`AVFMT_TS_DISCONT`: transport and
+  programme streams, `hls`, Ogg, FLV), a jump shifts every packet from then on, of every stream,
+  by the difference. An audio or video packet jumped when its decode time lands more than 10 s
+  from where its stream's last packet ended and as far from the last packet of any stream, or
+  over 0.1 s before its stream's last. The second distance is this library's: a stream that
+  paused while the others ran on comes back far from its own last packet, but beside theirs. A
+  stream's first packet (after the open, or chosen again) is held against the last of any stream.
+  After a jump, each
+  stream's first packet that lands behind where that stream was expected, by its decode time or
+  by when it is shown, lifts the shift to put it there. Without it a stream could step back: the
+  stream that shows the jump first lands where it was expected, and the others where the new
+  times put them, which may be a little behind (a sound stream whose packets mostly come untimed
+  is expected at its last timed one); and after a cut behind a reference picture whose
+  B-pictures never came, the next picture would be shown no later than that reference, so the
+  engine would retime it and every picture after it. Only a live source: in one that can be
+  moved in, a place's time must be the same whether the film played up to it or moved there. Streams FFmpeg adds
+  while reading (a transport stream's new programme, the next segment's) are passed over: the
+  library describes, filters and orders the streams the open found.
+- **FilmInfo** lists a master's variants and the one played, and plays another with `VARIANT n`.
+  The suite's `test_hls.py` reads, from the PC's server, a recorded playlist of transport stream
+  segments, fragmented MP4 with its sound a rendition, a master of four variants (360p, 720p, 4K
+  H.264, 10-bit 4K H.265), one whose first variant misleads, a playlist known by its type alone,
+  a live window that moves (`/live/`), also when its playlist fails to load three times or for
+  good (`?away=`), and one whose times jump from 20,000 s to 600 s, which
+  FFmpeg reads as 26.5 hours on (its packets' times must run on, and Kinora play past it with
+  its sound, retiming no picture); and the recorded playlist from `RAM:`, its AAC decoded.
 
 ## 5. `audiocodec.library` and `ffmpegaudio.codec`
 
@@ -383,12 +693,15 @@ LONG  AC_QueryCodec(ULONG index, struct ACCodecInfo *info);
 |---|---|---|
 | GUI | Window, menus, ARexx, commands to the engine | 0 |
 | Engine | Feeds both decoders, schedules pictures, draws subtitles | 1, below `ahi.device`'s unit process (2) |
-| Reader | Reads the file's packets ahead into the queues, releases those the engine is done with | the engine's, less one |
+| Reader | Opens the film, moves in it, reads its packets ahead into the queues, releases those the engine is done with, closes it | the engine's, less one |
 | Audio | Hands PCM to AHI and keeps the clock to it | 10, above Executive's range |
 | Flipper | Scrolls the full screen to the next picture (7.1) | the engine's, plus one |
+| Network | `demuxer.library`'s, for a film over the network: its transfers, AmiSSL's decryption (4.1) | the reader's |
 
 - Commands go from the GUI to the engine as messages; state comes back as messages. Neither
   touches the other's data.
+- Each of the engine's `engine_*.c` files runs in one task, but for the hooks `demuxer.library`
+  calls in the reader's open; `player/engine/engine_private.h` lists the files by task.
 - The audio task is small and must not be demoted: AmiKit's Executive moves tasks between
   -120 and +5, and a starved audio worker is what stalls a player at its start.
 - The engine does the heavy work (audio decoding, the copy into the window, drawing
@@ -399,13 +712,38 @@ LONG  AC_QueryCodec(ULONG index, struct ACCodecInfo *info);
   140 with `TASK Kinora* NOSCHEDULE` in `S:Executive.prefs` (README), which leaves Kinora's
   priorities as they are, 45 with the flipper above the engine as well (7.1), and 32 with
   the reader task.
-- **The reader task** reads, so that a slow read holds up neither the pictures nor the sound.
-  While the flipper polls for the blank, the SMB file system's handler cannot run, and reads
-  from a share took up to 130 ms in full screen; when the engine made them itself, the drops
-  went with them. `demuxer.library` has one caller at a time and the reader holds it while a
-  read waits, so the engine releases no packet itself: it hands each one back, and the reader
-  releases them before its next read. The engine's other calls into the library (choosing
-  streams, moving, listing, closing) hold the reader between two reads.
+- **The network process** runs at the reader's priority, below the engine. A server's
+  bytes come as fast as the network brings them, so while a segment comes the process is
+  busy decrypting it. One above the reader it stood level with the engine, and each time a
+  task above both took the CPU (the WiFi driver's receiver, the USB driver), exec gave the
+  CPU back to it first: on the CM4 over WiFi a 1080p HLS channel dropped 173 pictures in two
+  minutes, the engine preempted for most of each dropped picture's time; at the reader's
+  priority, 19, and the read ahead stayed where it was (video 4.7 s on average against 5.1,
+  never buffering).
+- **The reader task** makes every `demuxer.library` call that can wait: the open, the reads,
+  the moves, the releases, the close. A slow read holds up neither the pictures nor the sound,
+  and a slow network neither them nor the front: while the flipper polls for the blank, the
+  SMB file system's handler cannot run, and reads from a share took up to 130 ms in full
+  screen; when the engine made them itself, the drops went with them. The engine gives the
+  reader jobs and never waits for it, but at the close:
+  - **opening** is a job: `engine_open()` answers at once, the engine is `ENGINE_OPENING`
+    until the reader has opened the film, then makes the decoders and signals the front,
+    which learns the outcome from `engine_status()` as it learns a failure; an ARexx `OPEN`
+    is answered then, the front serving everything else meanwhile. Close, or Stop, while a film
+    opens ends the open (the reader's open breaks off): the engine keeps `ENGINE_ERR_ENDED`,
+    which an `OPEN` waiting is answered ("Its opening was ended") and which is no failure to
+    tell;
+  - **moving** is a job: the queues count as empty until the reader has moved (a move asked
+    for meanwhile replaces it), and the decoders are flushed; when the film cannot go there, it
+    plays on from where it was read to;
+  - a queue the engine **drops** (another track) counts as empty until the reader has
+    released what it held; the packets the engine is done with go back to the reader, which
+    releases them before its next read: `demuxer.library` has one caller at a time, and the
+    reader holds it while a read waits;
+  - a move or the close breaks a wait on the network: their signals are the source's break
+    signals (`DMXA_BreakSignals`), and the close ends an open under way.
+  The engine asks about the film with the library's calls that never wait (`DMX_GetInfo()`,
+  `DMX_GetStream()`, `DMX_GetChapter()`, `DMX_SelectStreams()`, section 4).
 - The engine never spins. It waits on signals: the decoder's, the audio task's "room again",
   the reader's "packets read", the display's "flip done", its message port, and a timer for
   the next picture.
@@ -419,11 +757,14 @@ Compressed packets are queued, decoded pictures are not.
   display: nothing is copied between decoder and display.
 - Audio is decoded ahead into a ring of about half a second, which the audio task feeds AHI
   from.
-- The packet queues between the demuxer and the decoders hold a second of each stream, at
-  least sixteen packets, so a slow read does not starve either; a queue of 32 MB stops the
-  reading whatever the other lacks. The reader task fills them and the engine empties them,
-  under a semaphore held for moments; a third queue carries the subtitle packets, which the
-  engine makes cues of in its pass.
+- The packet queues between the demuxer and the decoders hold a second of each stream (a
+  film by URL: the setting's seconds, ten by default, 6.6), at least sixteen packets and at
+  most 2048, so a slow read does not starve either; a queue of 32 MB stops the reading
+  whatever the other lacks. The reader task fills them and the engine empties them, under a
+  semaphore held for moments; a third queue carries the subtitle packets, which the engine
+  makes cues of in its pass.
+- How much a queue holds is counted by its packets' times; one the demuxer gives no time counts
+  from the packet before it.
 
 ### 6.3 Clock and sync
 
@@ -434,28 +775,58 @@ Compressed packets are queued, decoded pictures are not.
   is exact. Without sound the E-clock alone drives it.
 - **With sound the clock waits** until the audio task says where the sound is, at the start
   and after every move in the film.
+- **Where the film has no sound the clock runs without it** (`engine_audio.c`): a track that
+  starts later than the pictures, stops for a while, or holds nothing. What AHI gets it plays at
+  once, and the clock would follow: sound given to it early took the film along and dropped the
+  pictures up to there. So samples more than 0.2 s ahead of the film wait until 60 ms before
+  their time. And when 3 s of pictures are read without any sound, the film starts in silence;
+  it stood at its first picture before.
 - **A picture is shown when the clock reaches its time.** One whose successor is due as well,
   or more than 120 ms behind the clock, is dropped: showing costs time, and only pictures not
   shown let the video catch the clock up after a hold-up.
-- **A decoder that cannot keep up skips.** Dropping a picture saves its showing, not its
-  decoding; a software decoder behind the clock stays behind. So drops that come thick make
-  the engine ask the decoder to skip (`VCA_Skip`, section 14), and only those (user,
-  2026-11-28: skipping kicked in on a resize and took several key frames to go):
-  - Drops in the three seconds after the engine upset the pictures' flow itself do not
-    count: a new place (a window's new size, the full screen, its strip), which makes the
-    display and the converter anew, a move, the start after a pause, the film's start. They
-    are still counted as dropped in the statistics.
-  - Four drops within two seconds take a step: first the pictures nothing refers to
-    (B-pictures), two seconds after the last step at least.
-  - All but the key frames is the last resort: six seconds of leaving out the B-pictures
-    first, and only in a film whose key frames come at least every two seconds (measured
-    from the packets' key flags). Where they are sparser (a DivX film's every ten seconds)
-    it would show a still picture for seconds, and leaving the step costs a wait for the next
-    key frame as well.
-  - Five seconds without a drop take a step back. A step back that brings drops again within
-    five seconds doubles that wait, up to 40 s, so a film the machine cannot play whole
-    settles at the level it can; one that holds five seconds halves it again.
-  - The hardware decoders ignore the tag.
+- **A picture's time comes after the one before's.** The decoder hands its pictures out in
+  the order they are shown, so one whose time is not after its predecessor's was mistimed by
+  the file or the demuxer. It gets the time before and the stream's shortest step (its frame
+  rate's, or the least seen between two of its pictures), so it comes no later than its
+  successor would at that step; one more than a second before is the film's times starting
+  anew, and keeps its time. Two pictures at one time would drop the first, as the MPEG-1
+  streams before patch 0006 did. The statistics count them (`retimed`).
+- **A decoder that cannot keep up skips, and jumps** (`player/engine/skip.c`, plain C with
+  host tests in `tests/host/skip_test.c`). Dropping a picture saves its showing, not its
+  decoding; a software decoder behind the clock stays behind. So drops make the engine ask
+  the decoder to leave pictures out (`VCA_Skip`, section 14) or jump, and only these:
+  - Drops of pictures that were **decoded late**: they came out of the decoder after their time
+    on a running clock, though packets were waiting for it. A drop for any other reason (two pictures at one
+    time, the display busy, a reader that left the queue empty) says nothing of the
+    decoder's speed. The statistics count them apart (`decoded late`).
+  - Not those in the three seconds after the engine upset the pictures' flow itself: a new
+    place (a window's new size, the full screen, its strip), which makes the display and the
+    converter anew, a move, the start after a pause, the film's start (user, 2026-11-28:
+    skipping kicked in on a resize and took several key frames to go). They are still
+    counted as dropped.
+  - Four within two seconds, in two such windows running. After the machine was held up a
+    decoder that keeps up hands out a burst of late pictures and is through them within a
+    window, which takes no step; one that needs longer to catch up is helped by one.
+  - The steps, each two seconds after the last at least: leaving out the B-pictures
+    (`VCSK_NonReference`), then jumps, then the key frames alone (`VCSK_NonKey`).
+  - **A jump** drops what the decoder holds (`VC_Flush()`), the pictures waiting and the
+    queue's packets before the first key frame whose time is still to come (from one whose time
+    has passed the decoder would be late again at once), and decodes on from there: the last picture
+    stands until the key frame's time, then the film plays at its full rate. At the jumps'
+    step every run of drops jumps again. Three jumps without a step back take the key frames
+    alone, only in a film whose key frames come at least every two seconds (measured from the
+    packets' key flags): where they are sparser (a DivX film's every ten seconds) it would
+    show a still picture for seconds at a time. There a run of drops still jumps.
+  - **A step is proved** when it has the decoder leave pictures out: of the next 72 pictures
+    sent to it, at least 24 must not come back (what the decoder holds varies by as much).
+    One that leaves nothing out (B-pictures in a film without them; any step for a hardware
+    decoder, which ignores the tag) is taken back at once and passed over for the rest of
+    the film, so the next run jumps.
+  - Five seconds without a late drop take a step back. The three seconds after a disturbance
+    and the time in which the clock stands (a pause, buffering) do not count towards them.
+    When late drops return before five quiet seconds have passed after a step back, the wait
+    for the next one doubles, up to 40 s, so a film the machine cannot play whole settles at the
+    step it can; a step back that holds five seconds halves it again.
 - **The constant delay** between a block's start and the sound heard differs per driver and
   display, which nothing measures; the Play menu moves the sound and the subtitles against the
   picture.
@@ -471,11 +842,13 @@ seconds in one film tried); the price is landing that much early. Stepping by ke
 holds at a move no longer tells the clock its time.
 
 After the open and every move the sound starts with the picture: its packets wait until the
-first video packet is read, and those that end before that picture's time are passed over (3 s
-of sound read without a picture lets it go on, for a film whose video does not come). In AVI,
-Matroska and transport streams the two start at the same key frame anyway; a programme
-stream's video starts at its next I-picture, up to a second after the sound, and without the
-wait the first picture would stand still while the sound caught the clock up.
+first video packet is read, and those that end before that picture's time are passed over (12 s
+of sound read without a picture lets it go on, for a film whose video does not come; a group of
+pictures is seldom longer). In AVI,
+MP4 and Matroska the two start at the same key frame anyway; the video of a transport or
+programme stream has its sound up to a second behind the pictures in the file, and the first
+sound read after a move is from before the key frame: without the wait the first picture would
+stand still while the sound caught the clock up.
 
 A move to the exact time would decode without showing up to the time, the sound held back
 meanwhile. The other way, the clock set to the time asked for while the sound restarts at the
@@ -493,9 +866,69 @@ plays, are kept by the engine as two codes: what failed, and the library's own w
 plain sentence, with the video's codec and size where the decoder refused them. The front
 shows it in a requester under the film's name, leaving the full screen first so that it is
 seen, and ARexx `OPEN` answers it. A film whose video stopped plays its sound on, the status
-line marked "(error)". The requester is served from the front's event loop, not waited in:
+line marked "(error)". Its video packets leave the queue undecoded as their time passes: a full
+queue would stop the reader, and the sound with it. The requester is served from the front's event loop, not waited in:
 ARexx, the engine and the other windows go on while it is up, and a newer failure replaces
 it. The player itself stays up.
+
+### 6.6 A film by URL
+
+- **Read ahead** by the setting's seconds (Settings > Network, 2 to 60, ten by default: the
+  CM4's WiFi stalls for 0.2 s at most, so the depth is for servers far away), from the next
+  open or move on. The statistics say it, and how often the film buffered.
+- **Buffering:** a film by URL runs dry when what plays comes within half a second of the last
+  packet read of a decoded stream, before the film's end. Then the clock and the sound stop and
+  the picture stands while the reader reads on. It goes on once every decoded stream is read
+  three seconds ahead (or the read-ahead, when less), or one of them twice that (the film then
+  has nothing for the other here: its sound starts later, or pauses), or no more is read for
+  now: the queues hold the read-ahead, the film was read to its end, a read failed, or a queue
+  is full. An open and a move begin by buffering and end it the same way. Buffering ends in a
+  paused film too, which then waits for the user. The status line says "Buffering" and how
+  full; a file never buffers.
+- **How far a stream is read ahead** is the time from the film's clock to its last packet read,
+  wherever the packets wait. The queues alone would not tell it: the VideoCore takes in seconds
+  of video and keeps them itself, so a live film's video queue is empty most of the time, with
+  seconds of it in hand.
+- **Another audio track in a live film,** or its sound off and on again: the film cannot be
+  moved in, so the new track's packets begin where the film is read, up to a live window ahead
+  of the picture. The film plays on, in silence until it gets there (`sound_early()`). A stream
+  no packet was read of since it was chosen is no reason to buffer.
+- **Live** (`DMXIF_Live`): no length ("live" in its place), no moves.
+- **A read that fails** becomes the engine's error (`ENGINE_ERR_NETWORK` with `DMXERR_NETWORK`'s
+  detail its cause; a file's is `ENGINE_ERR_FILE` with `IoErr()`): what was read plays out, and the
+  failure requester says why ("The server has no such film", "No host of that name was found:
+  host", "The file could not be read: read error"). The next move clears the error and tries
+  again. A damaged film (`DMXERR_FORMAT`) just ends there: many files are cut off, or have
+  rubbish behind their last packet, and nothing can be done about them.
+- **A playlist by address:** for a film the user named (not one that came from a playlist), the
+  reader asks for the playlist's text (`DMXA_PlaylistText`, 4.1); the open fails with
+  `ENGINE_ERR_PLAYLIST`, and the front takes the text (`engine_playlist()`) and puts its
+  entries in the address's place (11). For a film that came from a playlist the text is not
+  asked for, so a playlist at its address is followed by the library, and a playlist naming
+  itself cannot put itself in the playlist over and over.
+- **Recent films** keep addresses as they were opened, except those with a password, which
+  are never kept; the playlist window, the failure requester and ARexx `PLAYLIST` show an
+  address without its password.
+- **Titles:** the reader fetches `DMXInfo` when a packet is marked `DMXPF_InfoChanged` and
+  keeps the title with the packet's time; the engine takes it as the one playing when the
+  clock gets there (eight wait at most, the oldest dropped; a move drops them), so a title
+  read ten seconds ahead shows with its sound. `engine_status()` gives the station's name, the
+  title and how often it changed.
+- **Radio:** the window's title names the station and the title playing ("Kinora: station -
+  title"), made ISO-8859-1 for the screen (a character outside it as "?"), and so does ARexx
+  `TITLE`; the picture box stays black.
+- **An HLS film's variant** (`engine_variant.c`, the engine's `DMXA_VariantHook`, run in the
+  reader's open): a master playlist offers the same film in several variants, each with a size,
+  a bandwidth and codecs. The engine takes the highest bandwidth among those the codec libraries
+  decode and the full screen's mode holds (the front says its size before each open,
+  `engine_screen()`); when the screen holds none of them, the smallest; and one with sound alone
+  only when nothing with a picture is decoded. What is decoded the libraries' tables say: a row of
+  `videocodec.library` holds for one codec and one bit depth (`VCCodecInfo.BitDepth`), so a 10-bit
+  variant is held against the 10-bit limits. Codecs the master does not name count as decoded.
+  When the video decoder refuses the variant all the same, at its open or before its first
+  picture (the VideoCore opens a session for 4K H.264 and fails at the first picture), the engine
+  opens the address again without it, eight times at most, still opening (`variant_refuse()`).
+  The statistics say which variant plays.
 
 ## 7. Display
 
@@ -661,8 +1094,8 @@ container names one.
 
 ## 9. Files, and files over 2 GiB
 
-- All reading goes through one reader inside `demuxer.library`: a window of a few megabytes,
-  read-ahead in growing steps, and no stdio (libnix's `fseek()` drops its whole buffer).
+- A film's file is read in one place, `demuxer_file.c` in `demuxer.library`: 256 KiB at a time,
+  FFmpeg's buffer, and without stdio (libnix's `fseek()` drops its whole buffer).
 - **Positions past 2 GiB**, measured with a file of numbered blocks:
 
   | Handler | 64-bit packets | `Seek()` from the start | `Seek()` from the end or relative |
@@ -672,7 +1105,7 @@ container names one.
   | FAT95 3.18 | not known | not tried with a large file | not tried |
 
   Sequential reading past 2 GiB works everywhere it was tried.
-- The reader therefore tries, in order: the 64-bit packets (the large-file PFS3 build and
+- A move therefore tries, in order: the 64-bit packets (the large-file PFS3 build and
   filesysbox, so smb2fs, implement them); plain `Seek()`; and, for a forward move it cannot
   make otherwise, reading through. A backward move past 2 GiB on a handler without the packets
   is refused, and the player says why.
@@ -683,8 +1116,8 @@ container names one.
 ## 10. Subtitles
 
 - **Sources:** the film's text streams (SubRip, ASS events, MP4 timed text), and a SubRip file
-  beside the film or opened by hand. Each becomes cues of one form: start, end, and plain
-  UTF-8 text, with marks for the few things honoured.
+  beside the film or opened by hand (a file without a cue changes nothing). Each becomes cues of
+  one form: start, end, and plain UTF-8 text, with marks for the few things honoured.
 - **Honoured:** italic and bold of SubRip (`<i>`, `<b>`) and ASS (`\i`, `\b`), drawn by
   slanting the glyphs' contours and by making them fat, since a font file has one cut; ASS's
   `\an7` to `\an9` and the older `\a5` to `\a7`, which put a cue at the top; line breaks.
@@ -732,27 +1165,31 @@ container names one.
 
 ## 11. User interface
 
+- **The code** is in `player/gui/`; `gui_private.h` lists its files by what each does.
 - **The player's window:** the picture, a seek slider, previous, play/pause, stop and next,
   volume, and a status line with position, length and state. ReAction (`window.class`,
   `layout.gadget`), which ships with 3.2, as are the settings and playlist windows.
   The picture follows the window's size; a click on it plays or pauses, a double click there
   or on the full screen moves the picture between the two.
-- **Menus:** Project (open, open recent, add to the playlist, open subtitles, close, settings,
-  quit), View (full screen, statistics, the picture's shape), Play (play or pause, stop, jump
+- **Menus:** Project (open, open URL, open recent, add to the playlist, open subtitles, close,
+  settings, about, quit), View (full screen, statistics, the picture's shape), Play (play or pause, stop, jump
   to time, chapters, the sound and the subtitles moved in time, 50 ms and 250 ms a pick),
   Audio (the film's tracks), Subtitles (off, the film's tracks) and Playlist (next, previous,
   the playlist window). The menus hold what changes with the film; what is set once and left
   is in the settings window (user, 2026-11-27). They are made again from a table after a film
   opens and after every item picked; of several items picked in one go only the first counts.
-- **The settings window:** the AHI unit and sharing it; the subtitles' font file, size and
-  distance from the edge; the full screen's mode, the Workbench's or one chosen through ASL's
-  screen mode requester, which lists only the modes the full screen can be in. A change
+- **The settings window:** the AHI unit and sharing it, and the audio track's languages
+  preferred; the subtitles' font file, size and distance from the edge, and their languages
+  preferred; the full screen's mode, the Workbench's or one chosen through ASL's
+  screen mode requester, which lists only the modes the full screen can be in; how far a film
+  by URL is read ahead, and whether a certificate that does not verify is accepted. A change
   takes effect at once, a film that stands still drawn again with it. Save writes the
   settings; Cancel, the close gadget and Esc put back what the window opened with, as does
   quitting with it open. There is no Use: the volume, the drawer and the recent films are
   written whenever the player quits, so a setting used for one run only would need a second
   copy of the settings.
-- **The playlist window:** a list browser of the films, the open one marked, with Add,
+- **The playlist window:** a list browser of the films by the titles their playlist gave them,
+  else by their names, the open one marked, with Add,
   Remove, Up, Down and Clear; a double click or Return plays a film, Del takes it out, icons
   dropped on it join the list. It follows the playlist by a count of its changes, so
   whatever changed it (the window, a menu, ARexx, a drop, a film's end) it is shown anew on
@@ -766,30 +1203,75 @@ container names one.
   only while the film is paused (7.1).
 - **The playlist** is the films named on the command line, chosen in the file requester
   (several at once, films by their names' endings) or dropped on the window or the icon,
-  listed in the playlist window and played one after the other. The last five films that
-  started playing are the recent ones, newest first, in Project > Open recent.
+  listed in the playlist window and played one after the other; Project > Open URL takes an
+  `http://` or `https://` address (6.6). A playlist file (`.pls`, `.m3u`, `.m3u8`), opened,
+  added or dropped, puts its entries in its place, a name without a volume joined to the file's
+  drawer, and opening it plays the first; an `.m3u8` with HLS's tags is a film. An address
+  is a film too until it answers: one that answers with a playlist has its entries put in its
+  place, only `http://` and `https://` addresses, as a server's playlist names no file of this
+  machine, and the first plays (6.6). Both go through one function (`entries_put()` in
+  `gui_playlist.c`), which tells a `.pls` from an M3U by its text. Each entry keeps its title
+  from the playlist, if it gives one: an M3U's `#EXTINF:duration attributes,title` before the
+  entry (the title after the first comma outside quotes), a `.pls`'s `TitleN`. It is made
+  ISO-8859-1 for the screen. The entry is marked as listed: a playlist at its address is followed by
+  the library, not put in the playlist again. At most 128 KB of a playlist file are read, and
+  the playlist holds 256 films; a file that gives none is told in a requester, and ARexx `OPEN`
+  answers -2 and the same sentence. The last five films that started playing are the
+  recent ones, newest first, in Project > Open recent, under their titles where a playlist
+  named them (a TV channel's), else their names. A recent film keeps its title when opened
+  again, and takes it into the playlist.
+- **Where a film was left:** when a film stops being the one open (another opens, Close, Quit)
+  a recent film keeps its place, if it played ten seconds in and was left more than ten
+  seconds before its end; one played to its end, a live stream and one that cannot be moved in
+  keep none, and one whose server broke off keeps the place it got to. Opened again from anywhere but ARexx `OPEN` (the menus, the file requester, a drop,
+  the command line, the playlist moving on), it asks first in an easy requester served from the
+  loop, as the failure requester is: Continue opens it at the key frame at or before the place
+  (`engine_open()`'s `from`), From the start at its start. The film asked about is found
+  again by its name when answered, as the playlist may have changed meanwhile.
+- **Languages preferred** (the settings, ARexx `AUDIOLANGUAGES` and `SUBTITLELANGUAGES`), lists
+  of codes best first, take effect from the next film on (`engine_languages()`): the audio
+  track in the first that the film has, else its default; the subtitles likewise, else none,
+  a SubRip file beside the film coming first. A code matches whichever of a language's codes a
+  container writes (`parsers/languages.c`: ISO 639-1, 639-2/T and 639-2/B for the 183 languages
+  with a two-letter code, a BCP 47 tag's region set aside).
 - **Settings** (unit, sharing it, volume, the last drawer, the font, the subtitles' size and
-  distance, the full screen's mode, the recent films, the playlist window's place) are kept in
+  distance, the full screen's mode, the read-ahead and the certificates of films by URL, the
+  languages preferred, the recent films and where each was left (a `recentfilm=` line each:
+  the place, a space, the path, which may hold any character; then a `recenttitle=` line with
+  its title where a playlist named it, which an older Kinora passes over; an older Kinora's
+  `recent=` line, the path alone, is still read), the playlist window's place) are kept in
   `ENVARC:Kinora.prefs`, lines of name=value read by tables; a name not known or a value out
   of range is passed over.
 - **ARexx port `KINORA`:** PLAY, PAUSE, STOP, SEEK, OPEN, CLOSE, ADD, SUBTITLES, NEXT, PREVIOUS,
-  FULLSCREEN, QUIT, STATUS, TRACKS, AUDIO, SUBTITLE, UNIT, VOLUME, ASPECT, DELAY, CHAPTERS,
-  PLAYLIST (with the playlist window's words), RECENT, FONT, SUBTITLESIZE, SUBTITLEDISTANCE,
-  SCREENMODE, SETTINGS (with Save and Cancel), STATISTICS and SIZE, answering in RESULT (OPEN:
-  0, or the engine's error and the sentence the requester shows, 6.5). It is
+  FULLSCREEN, QUIT, STATUS, TITLE, TRACKS, AUDIO, SUBTITLE, UNIT, VOLUME, ASPECT, DELAY, CHAPTERS,
+  PLAYLIST (with the playlist window's words; a film's title after its path and a tab), RECENT
+  (likewise), RESUME, FONT, SUBTITLESIZE, SUBTITLEDISTANCE,
+  AUDIOLANGUAGES, SUBTITLELANGUAGES, SCREENMODE, SETTINGS (with Save and Cancel), STATISTICS, SIZE
+  and ABOUT, answering in RESULT (OPEN: 0, or the engine's error and the sentence the requester
+  shows, 6.5; it never asks whether to go on where a film was left, so a script is not held up).
+  An answer holds up to 65535 characters, the most an ARexx string holds: all of a 256-film
+  playlist unless its lines average over 255 characters. It is
   also how the features are checked on the machine: the agent's tree of the user interface
   sees a ReAction window's root layout, not the gadgets in it.
 - **Statistics,** a panel written into each picture like a subtitle and summed up once a
   second, for the viewer: the file, the video and audio streams and where they go (the size
   shown, the AHI unit, shared or held), the backends that decode them as the libraries chose
   them (`VCA_BackendName`, `VCA_ConverterName`, `ACA_BackendName`), pictures a second with the
-  drops, how late they are shown and what the decoder skips, the bit rates read, and how far
-  the reading and the decoding are ahead of the clock. Its lines stay short, since a panel
+  drops, how late they are shown, what the decoder skips (6.3), the bit rates read, how far the
+  reading and the decoding are ahead of the clock, and a film by URL's server, its name cut to
+  60 characters, with TLS's version over HTTPS. A sound
+  given up names why: no decoder took it, its decoder failed or gave no rate, or the AHI unit
+  did not open, with the library's error. Its lines stay short, since a panel
   wider than the picture is not drawn. ARexx `STATISTICS` answers those lines and the engine's
-  inner workings behind them: the frame and the picture's place in it, the full screen's parts,
+  inner workings behind them: which of the drops were decoded late, the pictures retimed and the
+  jumps to a key frame (6.3), the server's address, the protocol and TLS's cipher,
+  the frame and the picture's place in it, the full screen's parts,
   the queues' packets, the chunks AHI played and its restarts, the clock and its state, where
   the last move landed, and where the engine's parts stand. That is how a film that does not
   move is looked into.
+- **About** (Project > About..., Amiga-?, ARexx `ABOUT`): Kinora's version and date and the
+  versions of the libraries it opened, in an easy requester served from the loop as the
+  failure requester is (`gui_requester.c`): one of the two is up at a time.
 - **No screen blanker inhibit:** an empty mouse event every ten seconds while playing did not
   keep the blanker away.
 
@@ -797,13 +1279,17 @@ container names one.
 
 ```
 kinora/
-  demuxer/          the library, its reader, the FFmpeg glue
+  demuxer/          the library: FFmpeg's demuxer, what it reads from (files, the network, HLS) and
+                    what is done to its packets
+  parsers/          plain C without Amiga calls, tested on the host: the ICY layer, playlists,
+                    SubRip files, languages, UTF-8
   audiocodec/       the frontend; ffmpeg/ the backend
   videocodec-ffmpeg/ ffmpegvideo.codec, videocodec.library's backend with FFmpeg's video decoders
-  player/           engine/, display/, audio/, subtitles/, gui/
+  player/           engine/, display/, audio/, subtitles/, gui/, and what several of them use:
+                    a film's times as text, a file read whole, the timer that wakes a task
   tools/            FilmInfo; PgoDump (profile-generating builds only)
-  ffmpeg/           how FFmpeg is built: CMake glue, the Amiga shim and atomics, the branchless
-                    clamps, the profile writer
+  ffmpeg/           how FFmpeg is built: CMake glue, the Amiga shim, the branchless clamps,
+                    the profile writer; what the libraries that carry it share
   profiles/         the profile-guided builds' profiles, one drawer per FFmpeg configuration
   freetype/         how FreeType is built for the player
   external/         FFmpeg n9.0.2, FreeType, emu68-common: submodules, never modified;
@@ -811,7 +1297,7 @@ kinora/
                     of their own that Kinora builds and ships
   patches/          our FFmpeg patches, applied to a copy in the build tree
   scripts/          docker-build.sh, build-ffmpeg.sh, pgo-train.py (the training round)
-  include/          public headers, sfd files
+  include/          public headers (libraries/), sfd files, the units of time
   installer/, dist/ the Installer script, the icons and the font
   tests/            the code gates, the hardware suite, the material and the training material
   docs/
@@ -839,14 +1325,38 @@ kinora/
 
 ## 13. Testing
 
-- **`tests/run.sh host`:** the code gates, no Amiga: a kernel-doc comment on every function,
-  and the complexity limit.
+- **`tests/run.sh host`:** no Amiga: the code gates (a kernel-doc comment on every function,
+  the complexity limit), and the units of plain C built with the host's compiler, warnings as
+  errors, and run, a test program each (`tests/host/test_units.py`):
+  - `parsers/` (`parsers_test.c`) against ICY bodies and playlists cut at every size, and a TV
+    channel list's titles;
+  - the skip ladder (6.3, `skip_test.c`): its steps, proofs, jumps and steps back, and a
+    hold-up's burst of late pictures taking no step;
+  - a live source's timeline (4.2, `timeline_test.c`): times that run on left alone, a gap under
+    10 s kept, a stream that pauses for longer while the other runs on left alone, FFmpeg's wrap
+    guessed and a restart taken into the shift, a step back past 0.1 s a jump, a stream chosen
+    again brought to the others, and after a jump each stream's first packet lifted to where that
+    stream was expected, by its decode time (sound whose packets mostly come untimed) and by when
+    it is shown (a picture shown later than the reordering before the jump);
+  - a SubRip file's cues (section 10, `subrip_test.c`): its counts, times, line ends and byte-order
+    mark, and files that are not quite SubRip;
+  - the sound's ring (section 8, `audio_ring_test.c`): samples in and out round its end, a gap's time
+    told where its sound plays, silence behind what there is;
+  - a film's times as people read and type them (`film_time_test.c`);
+  - a film's name as people see it (`film_name_test.c`): its label and its drawer, from a path or an
+    address, and a password in an address never shown.
 - **`tests/run.sh hw --server <machine>`:** a pytest suite on the common harness
   (`emu68test`) that installs the build in its real places first (the machine's own files are
   kept on the host) and runs on the Amiga:
-  - the demuxer, through `FilmInfo`: every packet of five containers against ffprobe, the
-    streams, tracks and chapters described, moves to the key frame before (in AVI and a
-    programme stream, to an I-picture), files that are no films refused;
+  - the demuxer, through `FilmInfo`: every packet of five containers against ffprobe, and of
+    the sound files against the host's build of the same demuxers, the streams, tracks and
+    chapters described, moves to the key frame before and to the film's start, times from the
+    film's start where the file's own start at an hour, files that are no films refused;
+  - the network, through `FilmInfo` and the player, against `tests/kinoratest/netserver.py`,
+    which the suite starts in Windows Python on the PC (WSL's own address is out of the
+    Amiga's reach): films over HTTP and HTTPS (4.1, 6.6), radio with its titles each at its
+    packet and one of every kind played, playlists followed or handed over, HLS recorded (moved
+    in, too) and live (its sound off and on without a stop, too), a master's variants (4.2);
   - the sound, through `FilmInfo AUDIO`: the codec table, fourteen codecs decoded to within one
     step of the host's decode of the same FFmpeg source, the mix down, 32-bit output;
   - the video decoders, through `FilmInfo VIDEO`: their rows, each codec's pictures bit for bit
@@ -856,18 +1366,22 @@ kinora/
     makes since ffmpeg cannot), the choice of backend (H.264 stays on the VideoCore), skipping,
     a move, the chain to RGB, and each codec's share of the CPU;
   - the player, through its ARexx port: a film to its end without drops (also from AVI and a
-    VOB, with their sound), time kept against
+    VOB, with their sound, and with sound that starts late, stops for a while or never comes),
+    pictures at one time each given its own, a film too heavy for the
+    68k leaving out its B-pictures and one without them jumping to its key frames, time kept against
     the host's clock, pause, moves, tracks, subtitles seen on the screen (a line of Polish,
     Russian and Greek against the host's drawing of it with the same font, another font,
     slanted and heavy words, a cue at the top and one in the bar under a wide picture, a cue
     at 150 % and raised from the foot), the statistics, forty moves in a paused film, the
-    film going on after a job of higher priority held the machine, full screen and back, its
-    screen mode chosen or gone, the shapes while paused, the playlist and its window's words,
+    film going on after a job of higher priority held the machine, full screen and back, the
+    Workbench whole after quitting there, its screen mode chosen or gone, the shapes while paused, the playlist and its window's words,
+    playlist files and playlists by address put in the playlist with their titles,
     the recent films, chapters, delays, settings and the settings window's Save and Cancel,
     and films that do not open said why (a missing file, one that is no film, a video the
     decoder refuses), the requester up meanwhile without holding the port.
 - **The material** is made with the host's ffmpeg; the references come from host builds of the
-  patched FFmpeg source the libraries are built from.
+  patched FFmpeg source the libraries are built from (`pkcount` counts each stream's packets
+  through them, HLS's segments read by FFmpeg's own `hls`).
 
 ## 14. `ffmpegvideo.codec`: video decoded on the 68k
 
@@ -877,10 +1391,10 @@ in are decoded by FFmpeg on the 68k, in `LIBS:videocodec/ffmpegvideo.codec`, a b
 whoever decodes them, and the converter behind the decoder scales them and makes RGB, so the
 68k touches no pixel beyond decoding it.
 
-- **Names of their own.** A library's name is how Exec finds one already loaded, so an
-  `OpenLibrary()` of `LIBS:videocodec/ffmpegaudio.codec` could be answered with an audio
-  `ffmpegaudio.codec` in memory: the two backends are `ffmpegaudio.codec` and
-  `ffmpegvideo.codec`.
+- **Names of their own.** Exec finds a library already in memory by its name without the
+  drawer, so with one name in both drawers, an `OpenLibrary()` of the video backend could be
+  answered with the audio one in memory: the two are `ffmpegvideo.codec` and
+  `ffmpegaudio.codec`.
 - **Codecs:** MPEG-1, MPEG-2, MPEG-4 Part 2 (Xvid, DivX 4 and later), MS-MPEG4 versions 1 to 3
   (DivX 3; the version from the container's FourCC), H.263 (with H.263+, Sorenson Spark and
   Intel's), Theora. Not VP8, which needs 1.6 CPUs at standard definition, nor VP9, AV1, VC-1
@@ -977,8 +1491,8 @@ flowchart LR
   a skipped picture is not decoded and not handed out, so the client sees fewer pictures, each
   shown longer. Without B-pictures MPEG-2 576i costs about a third of its decode, key frames
   alone a few points. The engine's use of it is in 6.3; backends that cannot skip ignore it.
-- **Counters** (`VCInfo COUNTERS`): pictures decoded, skipped and damaged, and how often the
-  process waited for a free frame.
+- **Counters** (`VCInfo COUNTERS`): pictures handed out, packets FFmpeg could not decode, and how
+  often the process waited for a free frame.
 
 ### 14.2 The IDCTs
 

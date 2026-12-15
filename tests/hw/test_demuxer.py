@@ -1,17 +1,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """demuxer.library through FilmInfo: every packet of five containers, the streams and chapters described, seeking,
-and files that are no films."""
+times from the film's start, and files that are no films."""
 import pytest
 
 from kinoratest import material as films
-from kinoratest.tools import film_info
+from kinoratest.tools import (ACC_AAC, ACC_AC3, ACC_EAC3, ACC_MP3, DMXERR_FILE, DMXERR_FORMAT, DMXPF_KEY_FRAME, VCC_H264,
+                              VCC_H265, VCC_MPEG2, VCC_MPEG4, assert_every_packet, assert_moved, film_info)
 
-DMXERR_FILE, DMXERR_FORMAT, DMXERR_END = -2, -3, -5
-VCC_H264, VCC_H265, VCC_MPEG2, VCC_MPEG4 = 1, 4, 12, 13
-ACC_AAC, ACC_AC3, ACC_EAC3, ACC_MP3 = 1, 3, 4, 6
-KEY_FRAME = 1
-GOP_MS = 2000       # the film has a key frame every two seconds
-PS_LATE_MS = 1000   # a move in a programme stream lands as late as its next I-picture after the time asked for
+MOVED_READ = 120            # packets read after a move: the sound from before the key frame comes first
 
 
 @pytest.mark.smoke
@@ -19,9 +15,7 @@ PS_LATE_MS = 1000   # a move in a programme stream lands as late as its next I-p
 def test_every_packet_is_read(device, material, name):
     """Each stream of the file gives as many packets as ffprobe counts, and the reading ends at the file's end."""
     info = film_info(device, f"{material.ram(name)} ALL")
-    assert info.rc == 0, info.text
-    assert [info.counts[stream] for stream in sorted(info.counts)] == material.packet_counts(name)
-    assert int(info.result["read"]) == DMXERR_END
+    assert_every_packet(info, material, name)
 
 
 @pytest.mark.parametrize("name, container, video, audio, channels, configured", [
@@ -62,25 +56,47 @@ def test_seek_goes_to_the_key_frame_before(device, material, seconds):
     """After a seek the first video packet is a key frame, at or before the time asked for and within one group of
     pictures of it."""
     info = film_info(device, f"{material.ram(films.FILM)} SEEK {seconds * 1000} PACKETS 12")
-    assert int(info.result["seek"]) == 0
-    first = next(packet for packet in info.packets if int(packet["stream"]) == 0)
-    assert int(first["flags"], 16) & KEY_FRAME
-    assert seconds * 1000 - GOP_MS <= int(first["pts_ms"]) <= seconds * 1000
+    assert_moved(info, seconds * 1000)
 
 
-@pytest.mark.parametrize("name", ["d.avi", "e.vob"])
-def test_a_move_in_avi_and_a_programme_stream_starts_at_an_i_picture(device, material, name):
-    """AVI moves by its index, to the key frame at or before the time asked for; a programme stream by its times,
-    between key frames, and goes on from the next I-picture, so up to PS_LATE_MS after it. Either way the first video
-    packet after the move is an I-picture, marked as a key frame (a programme stream marks none itself), and the
-    pictures after it come in the order they are shown."""
-    info = film_info(device, f"{material.ram(name)} SEEK 2500 PACKETS 24")
-    assert int(info.result["seek"]) == 0, info.text
+def test_times_count_from_the_films_start(device, material):
+    """A transport stream whose own clock stands at an hour where the film starts: its packets' times, its length and a
+    move count from the film's start."""
+    info = film_info(device, f"{material.ram(films.HOUR)} PACKETS 12")
+    assert all(0 <= int(packet["pts_ms"]) < films.GOP_MS for packet in info.packets), info.text
+    assert abs(int(info.head["duration_ms"]) - films.HOUR_MS) < 200
+
+
+def video_of(info) -> list[dict[str, str]]:
+    """The video packets FilmInfo read, the video being the film's first stream."""
     video = [packet for packet in info.packets if int(packet["stream"]) == 0]
-    assert video and int(video[0]["flags"], 16) & KEY_FRAME, info.text
-    latest = 2500 + (PS_LATE_MS if name.endswith(".vob") else 0)
-    assert 2500 - GOP_MS <= int(video[0]["pts_ms"]) <= latest, info.text
+    assert video, info.text
+    return video
+
+
+@pytest.mark.parametrize("name, asked_ms, group_ms", [("d.avi", 2500, films.GOP_MS), ("e.vob", 2500, films.GOP_MS),
+                                                      (films.HOUR, 10500, films.GOP_MS),
+                                                      (films.GROUPS, 19500, films.GROUPS_GOP_MS)])
+def test_a_move_lands_on_the_key_frame_before(device, material, name, asked_ms, group_ms):
+    """AVI has an index to move by; in programme and transport streams the library looks for the key frame itself,
+    also where they are ten seconds apart. The first video packet after the move is marked as a key frame, at or before
+    the time asked for and within one group of pictures of it, and the pictures after it come in the order they are
+    shown."""
+    info = film_info(device, f"{material.ram(name)} SEEK {asked_ms} PACKETS {MOVED_READ}")
+    assert int(info.result["seek"]) == 0, info.text
+    video = video_of(info)
+    assert int(video[0]["flags"], 16) & DMXPF_KEY_FRAME, info.text
+    assert asked_ms - group_ms < int(video[0]["pts_ms"]) <= asked_ms, info.text
     assert all(int(packet["pts_ms"]) > int(video[0]["pts_ms"]) for packet in video[1:]), "nothing shown before it"
+
+
+@pytest.mark.parametrize("name", ["d.avi", "e.vob", films.HOUR])
+def test_a_move_to_the_start_gives_the_first_picture(device, material, name):
+    """After a move to 0 the video starts with the packet it started with at the open, though that is decoded before
+    the film's first time."""
+    opened = video_of(film_info(device, f"{material.ram(name)} PACKETS {MOVED_READ}"))
+    moved = video_of(film_info(device, f"{material.ram(name)} SEEK 0 PACKETS {MOVED_READ}"))
+    assert moved[0] == opened[0]
 
 
 def test_a_text_file_is_no_film(device, material):

@@ -7,8 +7,8 @@
 #include <proto/timer.h>
 
 #include "clock.h"
+#include "time_units.h"
 
-#define MICROSECONDS_PER_SECOND 1000000ULL
 #define FOLLOW_SHARE 16     /* a correction moves the clock 1/FOLLOW_SHARE of the way to the audio's time */
 #define FOLLOW_SNAP 100000  /* microseconds: a clock off by more jumps to the audio's time (after a stall or a seek) */
 

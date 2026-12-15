@@ -12,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 from kinoratest import netserver
@@ -58,6 +59,10 @@ class NetServer:
         self.started: int | None = None
         self.http = f"http://{self.host}:{netserver.HTTP_PORT}"
         self.https = f"https://{self.host}:{netserver.HTTPS_PORT}"
+
+    def live(self, playlist: str) -> str:
+        """The address of the recorded HLS @playlist as a live stream, one that starts with its first request."""
+        return f"{self.http}/live/{uuid.uuid4().hex}/{playlist}"
 
     def certificate(self) -> tuple[Path, Path]:
         """The server's own certificate and key, made with openssl when missing: one no authority signed."""

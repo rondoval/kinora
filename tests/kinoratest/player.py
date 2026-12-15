@@ -1,32 +1,45 @@
 # SPDX-License-Identifier: MPL-2.0
 """
-player.py - Kinora on the Amiga, started detached and driven through its ARexx port KINORA.
+player.py - Kinora on the Amiga, started detached and driven through its ARexx port KINORA, and its settings files.
 """
 from __future__ import annotations
 
 import contextlib
+import re
 import time
 from dataclasses import dataclass
 
-from emu68test import screen
-
 PORT_WAIT_S = 20
-PREFS = ("ENVARC:Kinora.prefs", "ENV:Kinora.prefs")    # the settings for later runs, and for this one
+PREFS_KEPT = "ENVARC:Kinora.prefs"                      # the settings for every later run
+PREFS_NOW = "ENV:Kinora.prefs"                          # and those until the next reboot: what Kinora reads
+PREFS = (PREFS_KEPT, PREFS_NOW)
+PLACE = re.compile(rb"^recentfilm=\d+ ")                # a recent film's line, up to its path: where it was left
+# the settings that are the user's taste, by their lines' starts: how subtitles look, the languages, the network, the screen
+CHOICES = (b"subtitlesize=", b"subtitledistance=", b"font=", b"audiolanguages=", b"subtitlelanguages=", b"readahead=",
+           b"trustall=", b"screenmode=")
 STATES = ("EMPTY", "PAUSED", "PLAYING", "ENDED", "OPENING")
+# ENGINE_ERR_* of player/engine/engine.h, as the port answers them: "0" for a command that went well
+ERR_FILE, ERR_VIDEO, ERR_SEEK, ERR_FORMAT, ERR_NETWORK, ERR_ENDED = "-2", "-4", "-5", "-6", "-7", "-8"
+
+
+def settings_to_test_with(kept: bytes) -> bytes:
+    """The machine's settings as the tests need them: the lines of CHOICES left out, which gives Kinora's own values, and
+    no place a film was left at (the number a recentfilm= line starts with, made 0), or the next test's film would ask
+    whether to go on from there. What belongs to the machine stays: the sound's unit, the volume, the windows."""
+    lines = [line for line in kept.splitlines(keepends=True) if not line.startswith(CHOICES)]
+    return b"".join(PLACE.sub(b"recentfilm=0 ", line) for line in lines)
 
 
 @contextlib.contextmanager
-def settings_without_places(device):
-    """The settings without the places films were left at (their resume= lines) while the block runs, and the machine's
-    own put back after it: a place one test leaves does not make the next test's film ask whether to go on."""
+def settings_for_tests(device):
+    """The settings settings_to_test_with() makes while the block runs, and the machine's own put back after it."""
     try:
-        old = device.download(PREFS[0])
+        old = device.download(PREFS_KEPT)
     except device.mod.AmigaError:
         old = None
     if old is not None:
-        kept = b"".join(line for line in old.splitlines(keepends=True) if not line.startswith(b"resume="))
         for name in PREFS:
-            device.upload_bytes(name, kept)
+            device.upload_bytes(name, settings_to_test_with(old))
     try:
         yield
     finally:
@@ -35,11 +48,6 @@ def settings_without_places(device):
                 device.upload_bytes(name, old)
         else:
             device.delete(*PREFS)
-
-
-def windows(device) -> list[str]:
-    """The titles of the frontmost screen's windows."""
-    return [found.group(5) for line in device.ami.ui_tree().splitlines() if (found := screen.WINDOW_RE.match(line))]
 
 
 @dataclass
@@ -93,12 +101,23 @@ class Player:
         raise AssertionError(f"Kinora's ARexx port did not appear within {PORT_WAIT_S} s")
 
     def rexx(self, command: str) -> str:
-        """One command to the port; its RESULT. Fails when the port refuses it."""
-        source = "options results\naddress KINORA\n'%s'\nreturn rc '|' result\n" % command.replace("'", "''")
+        """One command to the port; its RESULT. Fails when the port refuses it, or is not there: asked first, for a
+        command to a missing port has ARexx print its error in a window of its own, left open on the screen."""
+        source = ("options results\nif ~show('P', 'KINORA') then return 'no port | '\naddress KINORA\n'%s'\n"
+                  "return rc '|' result\n" % command.replace("'", "''"))
         _, answer = self.device.retry(lambda: self.device.ami.arexx(source))
         code, _, result = answer.partition(" | ")
         assert code.strip() == "0", f"{command}: the port answered {answer!r}"
         return "" if result.strip() == "RESULT" else result
+
+    def open(self, film: str) -> None:
+        """OPEN @film, a path or an address: answered once it is open. Fails when it does not open."""
+        answer = self.rexx(f"OPEN {film}")
+        assert answer == "0", f"OPEN {film}: {answer}"
+
+    def statistics(self) -> dict[str, str]:
+        """STATISTICS's lines by the word before their colon."""
+        return dict(line.split(": ", 1) for line in self.rexx("STATISTICS").splitlines() if ": " in line)
 
     def status(self) -> Status:
         """STATUS, read."""
@@ -129,6 +148,23 @@ class Player:
         """Wait until the film plays at or past @position_ms."""
         return self.wait_for(lambda s: s.state == "PLAYING" and s.position_ms >= position_ms, timeout,
                              f"playing at {position_ms} ms")
+
+    def timed_status(self) -> tuple[Status, float]:
+        """STATUS, and the host's time when its answer came."""
+        status = self.status()
+        return status, time.time()
+
+    def advance(self, seconds: float) -> tuple[int, int]:
+        """How far the film's time and its count of pictures shown move in @seconds of the host's time.
+
+        About one request in ten is answered one to three seconds late, whatever the machine does, but the Amiga reads
+        the position right before it answers.  So the time between the two answers counts, and what the film did in it
+        is given for @seconds.  The film needs a few seconds more than @seconds to its end."""
+        before, answered_before = self.timed_status()
+        time.sleep(seconds)
+        after, answered_after = self.timed_status()
+        share = seconds / (answered_after - answered_before)
+        return round((after.position_ms - before.position_ms) * share), round((after.shown - before.shown) * share)
 
     def quit(self) -> None:
         """QUIT, and wait for the program to be gone; Ctrl-C when the port does not answer."""

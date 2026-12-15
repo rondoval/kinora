@@ -38,11 +38,16 @@ def run_ok(device, command: str, args: str, timeout: float = 900) -> str:
     return text
 
 
-def each_file(device, names: tuple[str, ...], rig) -> None:
-    """Every file of @names uploaded, read by @rig(remote), deleted again."""
+def need(names: list[str]) -> None:
+    """Fail the part before its first upload when a file of @names is not among the training material."""
     missing = [name for name in names if not (MATERIAL / name).exists()]
     if missing:
         pytest.fail("no training material: run tests/material/training.sh (missing " + ", ".join(missing) + ")")
+
+
+def each_file(device, names: tuple[str, ...], rig) -> None:
+    """Every file of @names uploaded, read by @rig(remote), deleted again."""
+    need(list(names))
     for name in names:
         remote = f"{device.ram}/{name}"
         device.upload(MATERIAL / name, remote)
@@ -54,9 +59,7 @@ def each_file(device, names: tuple[str, ...], rig) -> None:
 
 def each_drawer(device, names: tuple[str, ...], rig) -> None:
     """Every drawer of @names uploaded with its files, read by @rig(the remote drawer), deleted again."""
-    missing = [name for name in names if not (MATERIAL / name / "index.m3u8").exists()]
-    if missing:
-        pytest.fail("no training material: run tests/material/training.sh (missing " + ", ".join(missing) + ")")
+    need([f"{name}/index.m3u8" for name in names])
     for name in names:
         remote = f"{device.ram}/{name}"
         files = sorted((MATERIAL / name).iterdir())

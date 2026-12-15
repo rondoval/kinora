@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * gui_settings.c - the settings window: what is set once and left.
+ * gui_settings_window.c - the settings window: what is set once and left.
  *
- *   Sound        the AHI unit, and whether to share it with other programs
- *   Subtitles    the font file, the size, the distance from the frame's edge
+ *   Sound        the AHI unit, and whether to share it with other programs; the languages preferred
+ *   Subtitles    the font file, the size, the distance from the frame's edge; the languages preferred
  *   Full screen  the Workbench's screen mode, or one chosen
+ *   Network      how far a film by URL is read ahead, and certificates that do not verify
  *
  * A change takes effect at once (the subtitles on a film that stands still
  * are drawn again with it).  Save keeps the settings for later runs; Cancel,
@@ -21,8 +22,8 @@
 #include <gadgets/getscreenmode.h>
 #include <gadgets/slider.h>
 #include <gadgets/space.h>
+#include <gadgets/string.h>
 #include <images/label.h>
-#include <libraries/gadtools.h>
 #include <clib/alib_protos.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
@@ -32,21 +33,14 @@
 #include <proto/checkbox.h>
 #include <proto/getfile.h>
 #include <proto/getscreenmode.h>
-#include <proto/slider.h>
 #include <proto/space.h>
+#include <proto/string.h>
 #include <proto/label.h>
 #include <reaction/reaction_macros.h>
 
 #include "gui_private.h"
 
-#define LEVEL_CHARACTERS 5 /* a slider's level as it shows: up to "200 %" */
-#define RAWKEY_ESCAPE 0x45
-
-struct Library *ChooserBase;
-struct Library *CheckBoxBase;
-struct Library *GetFileBase;
-struct Library *GetScreenModeBase;
-struct Library *LabelBase;
+#define FONT_PATTERN "#?.(ttf|otf)" /* the font files the font's requester shows at first: what FreeType reads */
 
 static STRPTR unit_labels[] = {(STRPTR) "Unit 0", (STRPTR) "Unit 1", (STRPTR) "Unit 2", (STRPTR) "Unit 3", NULL};
 
@@ -92,22 +86,6 @@ static Object *group_make(CONST_STRPTR title, const struct TagItem *tags)
 }
 
 /**
- * level_slider_make() - Make a slider that shows its level, in percent, at its right.
- * @id:    its number
- * @least: its lowest level
- * @most:  its highest level
- * @level: the level it starts at
- *
- * Return: the gadget, NULL without memory.
- */
-static struct Gadget *level_slider_make(ULONG id, ULONG least, ULONG most, ULONG level)
-{
-	return (struct Gadget *)NewObject(SLIDER_GetClass(), NULL, GA_ID, id, GA_RelVerify, TRUE, SLIDER_Min, least, SLIDER_Max, most,
-	                                  SLIDER_Level, level, SLIDER_Orientation, SLIDER_HORIZONTAL, SLIDER_LevelFormat, (ULONG) "%ld %%",
-	                                  SLIDER_LevelPlace, PLACETEXT_RIGHT, SLIDER_LevelMaxLen, LEVEL_CHARACTERS, TAG_END);
-}
-
-/**
  * font_shown() - Show the subtitles' font file in its gadget.
  * @gui: the front, the window open
  */
@@ -117,6 +95,20 @@ static void font_shown(struct gui *gui)
 	if (!font_file((CONST_STRPTR)gui->settings.font, window->font_path))
 		window->font_path[0] = 0;
 	gadget_set(window->gadgets[SETTING_FONT], window->window, GETFILE_FullFile, (ULONG)window->font_path);
+}
+
+/**
+ * languages_gadget_make() - A line to type languages preferred into.
+ * @id:        its number
+ * @languages: the languages shown
+ *
+ * Return: the gadget, NULL without memory.
+ */
+static struct Gadget *languages_gadget_make(ULONG id, const char *languages)
+{
+	return (struct Gadget *)NewObject(STRING_GetClass(), NULL, GA_ID, id, GA_RelVerify, TRUE, GA_TabCycle, TRUE,
+	                                  STRINGA_MaxChars, SETTINGS_LANGUAGES_SIZE, STRINGA_TextVal, (ULONG)languages,
+	                                  TAG_END);
 }
 
 /**
@@ -143,28 +135,30 @@ static BOOL gadgets_make(struct gui *gui)
 	                                                   GETFILE_Pattern, (ULONG)FONT_PATTERN, GETFILE_DoPatterns, TRUE,
 	                                                   GETFILE_RejectIcons, TRUE, GETFILE_ReadOnly, TRUE, TAG_END);
 	gadgets[SETTING_FONT_OWN] = button_make(SETTING_FONT_OWN, (CONST_STRPTR) "Kinora's");
-	gadgets[SETTING_SIZE] = level_slider_make(SETTING_SIZE, SUBTITLE_SIZE_LEAST, SUBTITLE_SIZE_MOST, settings->subtitle_size);
-	gadgets[SETTING_DISTANCE] = level_slider_make(SETTING_DISTANCE, 0, SUBTITLE_DISTANCE_MOST, settings->subtitle_distance);
+	gadgets[SETTING_SIZE] =
+	    slider_make(SETTING_SIZE, SUBTITLE_SIZE_LEAST, SUBTITLE_SIZE_MOST, settings->subtitle_size, (CONST_STRPTR) "%ld %%");
+	gadgets[SETTING_DISTANCE] =
+	    slider_make(SETTING_DISTANCE, 0, SUBTITLE_DISTANCE_MOST, settings->subtitle_distance, (CONST_STRPTR) "%ld %%");
+	gadgets[SETTING_READ_AHEAD] = slider_make(SETTING_READ_AHEAD, SETTINGS_READ_AHEAD_LEAST, SETTINGS_READ_AHEAD_MOST,
+	                                          settings->read_ahead, (CONST_STRPTR) "%ld s");
+	gadgets[SETTING_TRUST_ALL] = (struct Gadget *)NewObject(CHECKBOX_GetClass(), NULL, GA_ID, SETTING_TRUST_ALL, GA_RelVerify, TRUE,
+	                                                        GA_Text, (ULONG) "Accept certificates that do not verify",
+	                                                        GA_Selected, settings->trust_all, TAG_END);
 	gadgets[SETTING_AS_WORKBENCH] = (struct Gadget *)NewObject(CHECKBOX_GetClass(), NULL, GA_ID, SETTING_AS_WORKBENCH, GA_RelVerify, TRUE,
 	                                                           GA_Text, (ULONG) "As the Workbench", GA_Selected, as_workbench, TAG_END);
 	gadgets[SETTING_MODE] = (struct Gadget *)NewObject(GETSCREENMODE_GetClass(), NULL, GA_ID, SETTING_MODE, GA_RelVerify, TRUE,
 	                                                   GA_Disabled, as_workbench, GETSCREENMODE_TitleText, (ULONG) "Full-screen mode",
 	                                                   GETSCREENMODE_DisplayID, full_screen_mode(gui),
 	                                                   GETSCREENMODE_FilterFunc, (ULONG)&gui->settings_window.mode_filter, TAG_END);
+	gadgets[SETTING_AUDIO_LANGUAGES] = languages_gadget_make(SETTING_AUDIO_LANGUAGES, settings->audio_languages);
+	gadgets[SETTING_SUBTITLE_LANGUAGES] = languages_gadget_make(SETTING_SUBTITLE_LANGUAGES, settings->subtitle_languages);
 	gadgets[SETTING_SAVE] = button_make(SETTING_SAVE, (CONST_STRPTR) "Save");
 	gadgets[SETTING_CANCEL] = button_make(SETTING_CANCEL, (CONST_STRPTR) "Cancel");
-	for (ULONG id = SETTING_UNIT; id < SETTING_COUNT; id++)
-		if (gadgets[id] == NULL)
-		{
-			for (ULONG made = SETTING_UNIT; made < SETTING_COUNT; made++)
-				DisposeObject((Object *)gadgets[made]); /* NULL is passed over */
-			return FALSE;
-		}
-	return TRUE;
+	return gadgets_made(gadgets, SETTING_UNIT, SETTING_COUNT);
 }
 
 /**
- * root_make() - Lay the window's gadgets out: the three groups, then Save and Cancel.
+ * root_make() - Lay the window's gadgets out: the four groups, then Save and Cancel.
  * @gadgets: the gadgets, made
  *
  * Return: the layout, NULL without memory.
@@ -173,7 +167,9 @@ static Object *root_make(struct Gadget **gadgets)
 {
 	const struct TagItem sound[] = {
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_UNIT]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "AHI unit")},
-	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_SHARED]}, {TAG_DONE, 0},
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_SHARED]},
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_AUDIO_LANGUAGES]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Languages")},
+	    {TAG_DONE, 0},
 	};
 	Object *font = NewObject(LAYOUT_GetClass(), NULL, LAYOUT_Orientation, LAYOUT_ORIENT_HORIZ, LAYOUT_AddChild, (ULONG)gadgets[SETTING_FONT],
 	                         LAYOUT_AddChild, (ULONG)gadgets[SETTING_FONT_OWN], CHILD_WeightedWidth, 0, TAG_END);
@@ -181,11 +177,16 @@ static Object *root_make(struct Gadget **gadgets)
 	    {LAYOUT_AddChild, (ULONG)font}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Font")},
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_SIZE]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Size")},
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_DISTANCE]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Distance")},
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_SUBTITLE_LANGUAGES]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Languages")},
 	    {TAG_DONE, 0},
 	};
 	const struct TagItem screen[] = {
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_AS_WORKBENCH]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Screen mode")},
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_MODE]}, {TAG_DONE, 0},
+	};
+	const struct TagItem network[] = {
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_READ_AHEAD]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Read ahead")},
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_TRUST_ALL]}, {TAG_DONE, 0},
 	};
 	Object *buttons = NewObject(LAYOUT_GetClass(), NULL, LAYOUT_Orientation, LAYOUT_ORIENT_HORIZ,
 	                            LAYOUT_AddChild, (ULONG)gadgets[SETTING_SAVE], CHILD_WeightedWidth, 0,
@@ -195,6 +196,7 @@ static Object *root_make(struct Gadget **gadgets)
 	                 LAYOUT_AddChild, (ULONG)group_make((CONST_STRPTR) "Sound", sound), CHILD_WeightedHeight, 0,
 	                 LAYOUT_AddChild, (ULONG)group_make((CONST_STRPTR) "Subtitles", subtitles), CHILD_WeightedHeight, 0,
 	                 LAYOUT_AddChild, (ULONG)group_make((CONST_STRPTR) "Full screen", screen), CHILD_WeightedHeight, 0,
+	                 LAYOUT_AddChild, (ULONG)group_make((CONST_STRPTR) "Network", network), CHILD_WeightedHeight, 0,
 	                 LAYOUT_AddChild, (ULONG)buttons, CHILD_WeightedHeight, 0,
 	                 TAG_END);
 }
@@ -211,8 +213,7 @@ void settings_window_open(struct gui *gui)
 	struct settings_window *window = &gui->settings_window;
 	if (window->window != NULL)
 	{
-		WindowToFront(window->window);
-		ActivateWindow(window->window);
+		window_raise(window->window);
 		return;
 	}
 	window->before = gui->settings;
@@ -242,6 +243,25 @@ void settings_window_open(struct gui *gui)
 }
 
 /**
+ * settings_copy_back() - Copy back what the window sets, as it opened with it.
+ * @now:    the settings
+ * @before: those the window opened with
+ */
+static void settings_copy_back(struct settings *now, const struct settings *before)
+{
+	now->audio_unit = before->audio_unit;
+	now->shared = before->shared;
+	strcpy(now->font, before->font);
+	now->subtitle_size = before->subtitle_size;
+	now->subtitle_distance = before->subtitle_distance;
+	now->screen_mode = before->screen_mode;
+	now->read_ahead = before->read_ahead;
+	now->trust_all = before->trust_all;
+	strcpy(now->audio_languages, before->audio_languages);
+	strcpy(now->subtitle_languages, before->subtitle_languages);
+}
+
+/**
  * settings_put_back() - Put back the settings the window opened with.
  * @gui:    the front
  * @before: those settings
@@ -255,18 +275,16 @@ static void settings_put_back(struct gui *gui, const struct settings *before)
 	struct settings *now = &gui->settings;
 	if (gui->quit)
 	{
-		now->audio_unit = before->audio_unit;
-		now->shared = before->shared;
-		strcpy(now->font, before->font);
-		now->subtitle_size = before->subtitle_size;
-		now->subtitle_distance = before->subtitle_distance;
-		now->screen_mode = before->screen_mode;
+		settings_copy_back(now, before);
 		return;
 	}
+	languages_set(gui, ENGINE_TRACK_AUDIO, (CONST_STRPTR)before->audio_languages);
+	languages_set(gui, ENGINE_TRACK_SUBTITLE, (CONST_STRPTR)before->subtitle_languages);
+	network_set(gui, before->read_ahead, before->trust_all);
 	if (before->audio_unit != now->audio_unit || before->shared != now->shared)
 		unit_set(gui, before->audio_unit, before->shared);
-	if (strcmp(before->font, now->font) != 0 && font_set(gui, (CONST_STRPTR)before->font) != 0)
-		font_set(gui, (CONST_STRPTR) ""); /* the font is gone meanwhile: Kinora's own */
+	if (strcmp(before->font, now->font) != 0)
+		font_set_again(gui, (CONST_STRPTR)before->font);
 	if (before->subtitle_size != now->subtitle_size || before->subtitle_distance != now->subtitle_distance)
 		look_set(gui, before->subtitle_size, before->subtitle_distance);
 	gui->settings.screen_mode = before->screen_mode;
@@ -308,6 +326,24 @@ void settings_window_show(struct gui *gui)
 	gadget_set(gadgets[SETTING_AS_WORKBENCH], window->window, GA_Selected, (ULONG)as_workbench);
 	gadget_set(gadgets[SETTING_MODE], window->window, GETSCREENMODE_DisplayID, full_screen_mode(gui));
 	gadget_set(gadgets[SETTING_MODE], window->window, GA_Disabled, (ULONG)as_workbench);
+	gadget_set(gadgets[SETTING_READ_AHEAD], window->window, SLIDER_Level, settings->read_ahead);
+	gadget_set(gadgets[SETTING_TRUST_ALL], window->window, GA_Selected, (ULONG)(settings->trust_all != 0));
+	gadget_set(gadgets[SETTING_AUDIO_LANGUAGES], window->window, STRINGA_TextVal, (ULONG)settings->audio_languages);
+	gadget_set(gadgets[SETTING_SUBTITLE_LANGUAGES], window->window, STRINGA_TextVal, (ULONG)settings->subtitle_languages);
+}
+
+/**
+ * languages_typed() - Take the languages typed into the window's two lines.
+ * @gui: the front, the window open
+ */
+static void languages_typed(struct gui *gui)
+{
+	struct Gadget **gadgets = gui->settings_window.gadgets;
+	STRPTR audio = NULL, subtitles = NULL;
+	GetAttr(STRINGA_TextVal, (Object *)gadgets[SETTING_AUDIO_LANGUAGES], (ULONG *)&audio);
+	GetAttr(STRINGA_TextVal, (Object *)gadgets[SETTING_SUBTITLE_LANGUAGES], (ULONG *)&subtitles);
+	languages_set(gui, ENGINE_TRACK_AUDIO, audio != NULL ? audio : (STRPTR) "");
+	languages_set(gui, ENGINE_TRACK_SUBTITLE, subtitles != NULL ? subtitles : (STRPTR) "");
 }
 
 /**
@@ -387,6 +423,39 @@ static BOOL look_used(struct gui *gui, ULONG id, ULONG value)
 }
 
 /**
+ * network_used() - Act on one of the Network group's gadgets.
+ * @gui:   the front, the window open
+ * @id:    the gadget's number
+ * @value: its value: the slider's level, the checkbox's state
+ *
+ * Return: TRUE if the gadget was one of them.
+ */
+static BOOL network_used(struct gui *gui, ULONG id, ULONG value)
+{
+	const struct settings *settings = &gui->settings;
+	if (id == SETTING_READ_AHEAD)
+		network_set(gui, value, settings->trust_all);
+	else if (id == SETTING_TRUST_ALL)
+		network_set(gui, settings->read_ahead, value != 0);
+	return id == SETTING_READ_AHEAD || id == SETTING_TRUST_ALL;
+}
+
+/**
+ * languages_used() - Act on a line of languages preferred: Return or Tab took what was typed.
+ * @gui: the front, the window open
+ * @id:  the gadget's number
+ *
+ * Return: TRUE if the gadget was one of them.
+ */
+static BOOL languages_used(struct gui *gui, ULONG id)
+{
+	BOOL used = id == SETTING_AUDIO_LANGUAGES || id == SETTING_SUBTITLE_LANGUAGES;
+	if (used)
+		languages_typed(gui);
+	return used;
+}
+
+/**
  * setting_used() - Act on one of the window's gadgets.
  * @gui: the front, the window open
  * @id:  the gadget's number; its value is read from it
@@ -395,16 +464,18 @@ static void setting_used(struct gui *gui, ULONG id)
 {
 	static const Tag value_tags[SETTING_COUNT] = {
 	    [SETTING_UNIT] = CHOOSER_Selected, [SETTING_SHARED] = GA_Selected, [SETTING_SIZE] = SLIDER_Level, [SETTING_DISTANCE] = SLIDER_Level,
+	    [SETTING_READ_AHEAD] = SLIDER_Level, [SETTING_TRUST_ALL] = GA_Selected,
 	};
 	ULONG value = 0;
 	if (id < SETTING_COUNT && value_tags[id] != 0)
 		GetAttr(value_tags[id], (Object *)gui->settings_window.gadgets[id], &value);
-	if (look_used(gui, id, value))
+	if (look_used(gui, id, value) || network_used(gui, id, value) || languages_used(gui, id))
 		return;
 	if (id == SETTING_AS_WORKBENCH || id == SETTING_MODE)
 		mode_chosen(gui, id == SETTING_MODE);
 	else if (id == SETTING_SAVE)
 	{
+		languages_typed(gui); /* what was typed without Return counts too */
 		settings_save(&gui->settings);
 		settings_window_close(gui, TRUE);
 	}

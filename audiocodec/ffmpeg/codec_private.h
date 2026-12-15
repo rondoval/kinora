@@ -4,10 +4,11 @@
  *
  *   codec_lib.c       the library: its name, its function table, the calls' entry points
  *   codec_table.c     the codec rows, and FFmpeg's decoder for an ACC_*
- *   codec_session.c   a session: FFmpeg's decoder, then its converter to the samples asked for
+ *   codec_session.c   a session: packets into FFmpeg's decoder, frames out, and their times
+ *   codec_convert.c   a decoded frame made into the samples asked for
  *
- * Everything in codec_table.c and codec_session.c runs inside FFmpeg's lock
- * (amiga_library.h); the entry points in codec_lib.c take it.
+ * Everything but codec_lib.c runs inside FFmpeg's lock (amiga_library.h),
+ * which the entry points there take.
  */
 #ifndef CODEC_PRIVATE_H
 #define CODEC_PRIVATE_H
@@ -32,28 +33,36 @@ struct session
 	AVCodecContext *decoder;       /* FFmpeg's decoder */
 	AVPacket *packet;              /* the packet being sent */
 	AVFrame *frame;                /* the frame being received */
+	ULONG output_format;           /* ACF_* */
+	ULONG output_channels;         /* mix down to this many; 0: as the stream */
+	ULONG stream_channels;         /* the stream's, as the container says; 0 when it does not */
+	int64_t next_time;             /* the time after the last frame's samples, AV_NOPTS_VALUE when unknown */
+
+	/* codec_convert.c's */
 	SwrContext *converter;         /* to interleaved float samples of the channels asked for */
 	struct converter_input input;  /* what the converter takes */
 	AVChannelLayout output_layout; /* what it gives */
 	BOOL converter_mixes;          /* it mixes the decoder's channels down */
-	ULONG output_format;           /* ACF_* */
-	ULONG output_channels;         /* mix down to this many; 0: as the stream */
-	ULONG stream_channels;         /* the stream's, as the container says; 0 when it does not */
 	float *mixed;                  /* the converter's samples of the last frame */
 	unsigned int mixed_room;       /* bytes there */
 	UBYTE *samples;                /* those samples in the format asked for */
 	unsigned int samples_room;     /* bytes there */
-	int64_t next_time;             /* the time after the last frame's samples, AV_NOPTS_VALUE when unknown */
 };
 
+/* codec_table.c */
 ULONG table_rows(void);
 LONG table_row(ULONG index, struct ACCodecInfo *info);
 const AVCodec *table_decoder(const struct ACSessionParams *params);
 
+/* codec_session.c */
 struct session *session_open(const struct ACSessionParams *params, LONG *error);
 void session_close(struct session *session);
 LONG session_send(struct session *session, const struct ACPacket *packet);
 LONG session_receive(struct session *session, struct ACFrame *frame);
 LONG session_flush(struct session *session);
+
+/* codec_convert.c */
+LONG frame_convert(struct session *session, struct ACFrame *answer);
+void converter_free(struct session *session);
 
 #endif /* CODEC_PRIVATE_H */

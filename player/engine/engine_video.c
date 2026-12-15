@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * engine_video.c - the engine's video decoder: the queue's packets go in,
- * pictures come out, wait for their time and are shown.
+ * engine_video.c - the engine's video decoder: opened for the film and for the place its pictures
+ * are shown in, and fed with the queue's packets.  The pictures it makes go to engine_pictures.c.
  *
  * The session is framed: a packet of the file is one picture, cut over as
  * many of the decoder's input packets as it needs and marked at its start
- * and end.  Decoded pictures are held, not copied; the decoder stops when
- * all its frames are out, which is what keeps it a few pictures ahead and no
- * more.
+ * and end.
+ *
+ * When the decoder is too slow for the film, the skip ladder (skip.h) decides
+ * what it leaves out and when the engine jumps ahead to a key frame; this file
+ * does what it asks for.
  */
 #include <string.h>
 #include <proto/exec.h>
@@ -15,169 +17,40 @@
 #include <proto/videocodec.h>
 
 #include "engine_private.h"
-#include "trace.h"
 
-#define LATE_LIMIT 120000 /* microseconds behind the clock from which a picture is not shown: some three pictures */
 #define INPUT_PACKETS 8u  /* the decoder's input packets asked for: fewer than FREE_PACKETS */
 #define ITEMS_A_PASS 64u  /* VC_Poll() items taken in one pass, so a busy decoder cannot keep the engine from its commands */
 
-/* Skipping while the decoder falls behind (architecture 6.3), in microseconds of clock_wall() or of the film */
-#define SKIP_CALM 3000000          /* after the engine upset the pictures' flow itself, drops this soon do not count */
-#define SKIP_WINDOW 2000000        /* drops are counted over this long */
-#define SKIP_DROPS 4u              /* this many counted in a window step skipping up */
-#define SKIP_STEP_GAP 2000000      /* from decoding everything, a step up at most this often */
-#define SKIP_KEYS_AFTER 6000000    /* from leaving out B-pictures, a step to key frames only after this long at least */
-#define SKIP_KEY_GAP_MOST 2000000  /* key frames only where the film's key frames come at least this often */
-#define SKIP_HOLD_FIRST 5000000    /* this long without a dropped picture takes a step back */
-#define SKIP_HOLD_MOST 40000000    /* the longest that wait grows to */
-#define SKIP_RELAPSE 5000000       /* drops this soon after a step back double the wait; a step back that holds this long halves it */
+_Static_assert(SKIP_DECODE_ALL == VCSK_None && SKIP_DECODE_REFERENCE == VCSK_NonReference &&
+                   SKIP_DECODE_KEYS == VCSK_NonKey,
+               "skip.h's levels of decoding are VCA_Skip's values");
+_Static_assert(SKIP_TIME_UNKNOWN == VC_TIME_UNKNOWN, "skip.h's unknown time is VCTime's");
 
 /**
- * ready_release() - Give every waiting picture back to the decoder unshown.
- * @engine: the engine
- */
-static void ready_release(struct engine *engine)
-{
-	while (engine->ready_count != 0)
-	{
-		VC_ReleaseFrame(engine->video_decoder, engine->ready_frames[engine->ready_head]);
-		engine->ready_head = (engine->ready_head + 1) % READY_FRAMES;
-		engine->ready_count--;
-	}
-}
-
-/**
- * skip_set() - Tell the decoder what it may leave out (VCA_Skip); the hardware decoders ignore it.
- * @engine: the engine, its decoder open
- */
-static void skip_set(struct engine *engine)
-{
-	VC_SetAttrsTags(engine->video_decoder, VCA_Skip, engine->skip.level, TAG_DONE);
-}
-
-/**
- * skip_reset() - Start a film decoding every picture, its first seconds calm.
- * @engine: the engine
- */
-static void skip_reset(struct engine *engine)
-{
-	VCTime now = clock_wall();
-	engine->skip = (struct video_skip){
-	    .level = VCSK_None,
-	    .changed = now,
-	    .hold = SKIP_HOLD_FIRST,
-	    .calm_until = now + SKIP_CALM,
-	    .drops_since = now,
-	    .key_last = VC_TIME_UNKNOWN,
-	};
-}
-
-/**
- * video_calm() - The engine upset the pictures' flow itself: the drops of the next SKIP_CALM do not make the decoder skip.
+ * video_calm() - The engine disturbs the pictures itself: leave the skip ladder alone for a moment (SKIP_CALM).
  * @engine: the engine
  *
- * A new place (a window's new size, the full screen, its strip) makes the
- * display and the converter anew, a move or a pause restarts the clock: the
- * pictures late meanwhile say nothing of whether the decoder keeps up.
- * They are still counted as dropped.
+ * A new place (another window size, the full screen, its strip) makes the
+ * display and the converter anew, and the end of a pause starts the clock
+ * again.  Pictures that come late because of that do not show that the decoder
+ * is too slow.  They are still counted as dropped.
  */
 void video_calm(struct engine *engine)
 {
-	engine->skip.calm_until = clock_wall() + SKIP_CALM;
+	skip_calm(&engine->skip, clock_wall());
 }
 
 /**
- * key_note() - Note a key frame going to the decoder: the gap since the one before is the film's longest yet, or not.
- * @engine: the engine
- * @time:   the key frame's time
- */
-static void key_note(struct engine *engine, VCTime time)
-{
-	struct video_skip *skip = &engine->skip;
-	if (time == VC_TIME_UNKNOWN)
-		return;
-	if (skip->key_last != VC_TIME_UNKNOWN && time > skip->key_last && time - skip->key_last > skip->key_gap_most)
-		skip->key_gap_most = time - skip->key_last;
-	skip->key_last = time;
-}
-
-/**
- * skip_step_due() - Whether the decoder may be asked to leave more out now.
- * @skip: the skipping
- * @now:  clock_wall()
+ * frame_step() - The time from one picture of a stream to the next, by its frame rate.
+ * @stream: the stream
  *
- * Leaving out the B-pictures may follow SKIP_STEP_GAP after the last step.
- * Key frames only is the last resort: SKIP_KEYS_AFTER of leaving out the
- * B-pictures first, and only for a film whose key frames come at least
- * every SKIP_KEY_GAP_MOST, since otherwise it would show a still picture
- * for seconds at a time.
- *
- * Return: TRUE if it may.
+ * Return: microseconds; 0 when the file does not give the rate.
  */
-static BOOL skip_step_due(const struct video_skip *skip, VCTime now)
+static VCTime frame_step(const struct DMXStream *stream)
 {
-	if (skip->level == VCSK_None)
-		return now - skip->changed >= SKIP_STEP_GAP;
-	BOOL keys_dense = skip->key_gap_most != 0 && skip->key_gap_most <= SKIP_KEY_GAP_MOST;
-	return skip->level == VCSK_NonReference && keys_dense && now - skip->changed >= SKIP_KEYS_AFTER;
-}
-
-/**
- * skip_more() - A picture was dropped: when drops come thick, ask the decoder to leave more out.
- * @engine: the engine
- *
- * A drop while the engine is calm does not count (video_calm()).  A step
- * up takes SKIP_DROPS counted within SKIP_WINDOW, and is due as
- * skip_step_due() says.  A step up soon after a step back doubles the wait
- * before the next step back, so that a film the machine cannot play whole
- * settles at the level it can.
- */
-static void skip_more(struct engine *engine)
-{
-	struct video_skip *skip = &engine->skip;
-	VCTime now = clock_wall();
-	if (now < skip->calm_until)
-		return;
-	skip->last_drop = now;
-	if (now - skip->drops_since > SKIP_WINDOW)
-	{
-		skip->drops_since = now;
-		skip->drops = 0;
-	}
-	if (++skip->drops < SKIP_DROPS || !skip_step_due(skip, now))
-		return;
-	if (skip->lowered != 0 && now - skip->lowered < SKIP_RELAPSE)
-		skip->hold = skip->hold * 2 < SKIP_HOLD_MOST ? skip->hold * 2 : SKIP_HOLD_MOST;
-	skip->level++;
-	skip->changed = now;
-	skip->lowered = 0;
-	skip->drops = 0;
-	skip->drops_since = now;
-	skip_set(engine);
-}
-
-/**
- * skip_less() - After its wait without a dropped picture, ask the decoder to leave less out.
- * @engine: the engine, its decoder open
- *
- * A step back that holds SKIP_RELAPSE halves the wait again, down to SKIP_HOLD_FIRST.
- */
-static void skip_less(struct engine *engine)
-{
-	struct video_skip *skip = &engine->skip;
-	VCTime now = clock_wall();
-	if (skip->lowered != 0 && now - skip->lowered >= SKIP_RELAPSE)
-	{
-		skip->hold = skip->hold / 2 > SKIP_HOLD_FIRST ? skip->hold / 2 : SKIP_HOLD_FIRST;
-		skip->lowered = 0;
-	}
-	VCTime since = skip->changed > skip->last_drop ? skip->changed : skip->last_drop;
-	if (skip->level == VCSK_None || now - since < skip->hold)
-		return;
-	skip->level--;
-	skip->changed = now;
-	skip->lowered = now;
-	skip_set(engine);
+	if (stream->FrameRate.Num <= 0 || stream->FrameRate.Den <= 0)
+		return 0;
+	return (VCTime)MICROSECONDS_PER_SECOND * stream->FrameRate.Den / stream->FrameRate.Num;
 }
 
 /**
@@ -196,9 +69,14 @@ static Tag tag_if(BOOL given, Tag tag)
  * video_fail() - The video stops: its decoder refused or failed.
  * @engine: the engine
  * @cause:  the VCERR_* it gave, 0 for none
+ *
+ * The first cause is the one the user is told: a decoder that has failed
+ * refuses everything after it with VCERR_BADSTATE, which explains nothing.
  */
 static void video_fail(struct engine *engine, LONG cause)
 {
+	if (engine->error == ENGINE_ERR_VIDEO)
+		return;
 	engine->error = ENGINE_ERR_VIDEO;
 	engine->error_cause = cause;
 }
@@ -248,7 +126,9 @@ LONG video_open(struct engine *engine)
 	    {TAG_DONE, 0},
 	};
 	engine->video_decoder = VC_OpenSessionTagList(tags);
-	skip_reset(engine);
+	skip_reset(&engine->skip, clock_wall());
+	engine->skip_applied = SKIP_DECODE_ALL;
+	engine->video_step = frame_step(stream);
 	return engine->video_decoder != NULL ? 0 : ENGINE_ERR_VIDEO;
 }
 
@@ -265,12 +145,13 @@ void video_close(struct engine *engine)
 		VC_CloseSession(engine->video_decoder);
 	engine->video_decoder = NULL;
 	engine->free_packet_count = 0;
-	engine->ready_head = 0;
-	engine->ready_count = 0;
+	engine->head_sent_bytes = 0;
 	engine->video_end_sent = FALSE;
 	engine->video_done = FALSE;
 	engine->decoder_sized = FALSE;
-	engine->first_shown = FALSE;
+	engine->jumping = FALSE;
+	memset(&engine->video_shape, 0, sizeof(engine->video_shape));
+	pictures_reset(engine);
 }
 
 /**
@@ -286,9 +167,9 @@ void video_attach(struct engine *engine)
 {
 	if (engine->display == NULL)
 		return;
-	ready_release(engine);
-	engine->decoder_sized =
-	    display_attach(engine->display, engine->video_decoder, engine->video_stream.Codec, &engine->video_shape, &engine->aspect);
+	pictures_release(engine);
+	engine->decoder_sized = display_attach(engine->display, engine->video_decoder, engine->video_stream.Codec,
+	                                       &engine->video_shape, &engine->aspect);
 	subtitles_frames_new(engine->subtitles);
 	if (!engine->decoder_sized)
 		video_fail(engine, 0);
@@ -298,13 +179,11 @@ void video_attach(struct engine *engine)
  * video_place() - Show the pictures in another place.
  * @engine: the engine
  * @place:  the place, NULL for nowhere
- *
- * The pictures late meanwhile do not make the decoder skip (video_calm()).
  */
 void video_place(struct engine *engine, const struct display_place *place)
 {
 	if (engine->video_decoder != NULL)
-		ready_release(engine);
+		pictures_release(engine);
 	display_detach(engine->display);
 	display_close(engine->display);
 	engine->display = display_open(place, FindTask(NULL), 1UL << engine->video_signal);
@@ -345,7 +224,7 @@ static void event_take(struct engine *engine, const struct VCEvent *event)
  * @item:   what VC_Poll() filled
  *
  * An empty input packet is kept to be filled, a picture joins those waiting
- * for their time; one more than can wait is given back unshown.
+ * for their time (engine_pictures.c).
  */
 static void item_take(struct engine *engine, const struct VCItem *item)
 {
@@ -353,19 +232,10 @@ static void item_take(struct engine *engine, const struct VCItem *item)
 	{
 		engine->free_packets[engine->free_packet_count++] = item->u.Packet;
 	}
-	else if (item->Type == VCIT_Frame && engine->ready_count < READY_FRAMES)
-	{
-		VCTime early = item->u.Frame->Pts - clock_now(&engine->clock);
-		if (early >= 0)
-			TRACE_VALUE(TRACE_ARRIVED, early);
-		else
-			TRACE_VALUE(TRACE_ARRIVED_LATE, -early);
-		engine->ready_frames[(engine->ready_head + engine->ready_count) % READY_FRAMES] = item->u.Frame;
-		engine->ready_count++;
-	}
 	else if (item->Type == VCIT_Frame)
 	{
-		VC_ReleaseFrame(engine->video_decoder, item->u.Frame);
+		skip_picture_received(&engine->skip);
+		pictures_add(engine, item->u.Frame);
 	}
 	else if (item->Type == VCIT_Event)
 	{
@@ -394,6 +264,7 @@ static void end_send(struct engine *engine)
  * @from:   the queue's first packet
  *
  * When its last byte is sent the packet leaves the queue, handed back to the reader.
+ * A refusal ends the video (packet_left_out()).
  */
 static void piece_send(struct engine *engine, const struct DMXPacket *from)
 {
@@ -401,8 +272,8 @@ static void piece_send(struct engine *engine, const struct DMXPacket *from)
 	ULONG left = from->Length - engine->head_sent_bytes;
 	ULONG piece = left < packet->Capacity ? left : packet->Capacity;
 
-	if (engine->head_sent_bytes == 0 && (from->Flags & DMXPF_KeyFrame) != 0)
-		key_note(engine, from->Pts);
+	if (engine->head_sent_bytes == 0)
+		skip_picture_sent(&engine->skip, (from->Flags & DMXPF_KeyFrame) != 0, from->Pts);
 	memcpy(packet->Data, (const UBYTE *)from->Data + engine->head_sent_bytes, piece);
 	packet->Length = piece;
 	packet->Pts = from->Pts;
@@ -410,13 +281,47 @@ static void piece_send(struct engine *engine, const struct DMXPacket *from)
 	                ((from->Flags & DMXPF_KeyFrame) != 0 ? VCPF_KeyFrame : 0);
 	LONG refusal = VC_SendPacket(engine->video_decoder, packet);
 	if (refusal != 0)
+	{
 		video_fail(engine, refusal);
+		engine->video_done = TRUE;
+		engine->head_sent_bytes = 0;
+		engine->free_packet_count++; /* a packet refused stays the engine's */
+		return;
+	}
 	engine->head_sent_bytes += piece;
 	if (piece == left)
 	{
 		reader_take(engine, &engine->video_queue);
 		engine->head_sent_bytes = 0;
 	}
+}
+
+/**
+ * packet_left_out() - Whether the queue's first packet goes back to the reader without being decoded.
+ * @engine: the engine, the decoder not yet told the film's end
+ * @from:   the packet
+ *
+ * A jump leaves out everything before the first key frame whose time is still
+ * to come, which ends it.  From a key frame whose time has passed, the decoder
+ * would be late again at once.
+ *
+ * A decoder that has failed (video_done before the film's end) takes nothing
+ * more.  Its packets still leave the queue once their time has passed: if they
+ * stayed, the queue would fill up, the reader would stop, and the sound would
+ * stop with it.
+ *
+ * Return: TRUE to leave it out.
+ */
+static BOOL packet_left_out(struct engine *engine, const struct DMXPacket *from)
+{
+	if (!engine->jumping && !engine->video_done)
+		return FALSE;
+	VCTime now = clock_now(&engine->clock);
+	if (engine->video_done)
+		return from->Pts == VC_TIME_UNKNOWN || from->Pts < now;
+	if ((from->Flags & DMXPF_KeyFrame) != 0 && (from->Pts == VC_TIME_UNKNOWN || from->Pts >= now))
+		engine->jumping = FALSE;
+	return engine->jumping;
 }
 
 /**
@@ -427,11 +332,15 @@ static void piece_send(struct engine *engine, const struct DMXPacket *from)
  */
 static void video_feed(struct engine *engine)
 {
-	while (engine->free_packet_count != 0 && !engine->video_end_sent)
+	while (!engine->video_end_sent && (engine->free_packet_count != 0 || engine->video_done))
 	{
 		BOOL ended;
 		const struct DMXPacket *from = reader_next(engine, &engine->video_queue, &ended);
-		if (from != NULL)
+		if (from != NULL && packet_left_out(engine, from))
+			reader_take(engine, &engine->video_queue);
+		else if (engine->video_done)
+			break;
+		else if (from != NULL)
 			piece_send(engine, from);
 		else if (ended)
 			end_send(engine);
@@ -441,128 +350,50 @@ static void video_feed(struct engine *engine)
 }
 
 /**
- * frame_overlay() - Write what is drawn over the picture into its frame: the subtitle of its time, and the statistics panel while it is on.
- * @engine: the engine
- * @frame:  the picture, about to be shown
+ * video_jump() - Begin a jump (skip.h): drop what the decoder holds, and have video_feed() go on at a key frame.
+ * @engine: the engine, its decoder open
  *
- * Without a subtitle, what an earlier one left beside the picture is taken away.
+ * The pictures waiting are late, too, and are dropped.  The last one shown
+ * stands until the key frame's time.  When the decoder has been told that the
+ * film is over, no key frame follows, and there is no jump.
  */
-static void frame_overlay(struct engine *engine, struct VCFrame *frame)
+static void video_jump(struct engine *engine)
 {
-	BOOL shown = engine->subtitle_index != ENGINE_TRACK_OFF && frame->Pts != VC_TIME_UNKNOWN;
-	subtitles_draw(engine->subtitles, shown ? frame->Pts - engine->subtitle_delay : VC_TIME_UNKNOWN, frame, frame->Format);
-	if (engine->statistics.panel_on)
-		subtitles_draw_panel(engine->subtitles, engine->statistics.text, engine->statistics.text_version, frame, frame->Format);
+	if (engine->video_end_sent)
+		return;
+	if (engine->head_sent_bytes != 0) /* the decoder drops the part of the packet it has: the rest is of no use */
+	{
+		reader_take(engine, &engine->video_queue);
+		engine->head_sent_bytes = 0;
+	}
+	pictures_release(engine);
+	VC_Flush(engine->video_decoder);
+	engine->jumping = TRUE;
+	Signal(FindTask(NULL), 1UL << engine->video_signal); /* another pass, to feed the decoder from the key frame on */
 }
 
 /**
- * frame_count() - Count a picture as shown or dropped.
- * @engine: the engine
- * @shown:  it was shown
+ * skip_follow() - Let the skip ladder take a step back if it is time, and do what it asks for now.
+ * @engine: the engine, its decoder open
  *
- * After a move the sound may start a little later than the first picture's
- * time, and the pictures between are late: they are not counted as dropped,
- * until a picture other than the first comes in time.  A picture dropped
- * otherwise asks the decoder to skip (skip_more()).
+ * While the clock stands (a pause, a film by URL that buffers, sound that has
+ * not started), no picture can be late.  That does not show that the decoder is
+ * fast enough again, so the ladder is left alone until the clock runs.
  */
-static void frame_count(struct engine *engine, BOOL shown)
+static void skip_follow(struct engine *engine)
 {
-	if (shown)
-		engine->frames_shown++;
-	else if (!engine->catching_up)
-	{
-		engine->frames_dropped++;
-		skip_more(engine);
-	}
-	if (shown && engine->first_shown)
-		engine->catching_up = FALSE;
-}
-
-/**
- * ready_take() - Take the first waiting picture: show it, or give it back to the decoder unshown.
- * @engine: the engine, a picture waiting
- * @show:   show it; else it is dropped as too late
- *
- * The first picture after the file was opened or moved in says where the
- * film goes on from, and starts the clock where no sound does.
- */
-static void ready_take(struct engine *engine, BOOL show)
-{
-	struct VCFrame *frame = engine->ready_frames[engine->ready_head];
-	engine->ready_head = (engine->ready_head + 1) % READY_FRAMES;
-	engine->ready_count--;
-	VCTime time = frame->Pts;
-	BOOL shown = show && engine->decoder_sized;
-	if (shown)
-	{
-		stats_count_frame(engine, frame);
-		display_bars_black(engine->display, frame); /* before anything is written into them */
-		frame_overlay(engine, frame);
-		display_show(engine->display, frame); /* the display's from here */
-	}
+	if (engine->clock.running)
+		skip_tick(&engine->skip, clock_wall());
 	else
+		video_calm(engine);
+	enum skip_decode level = skip_decoding(&engine->skip);
+	if (level != engine->skip_applied)
 	{
-		VC_ReleaseFrame(engine->video_decoder, frame);
+		VC_SetAttrsTags(engine->video_decoder, VCA_Skip, (ULONG)level, TAG_DONE);
+		engine->skip_applied = level;
 	}
-	frame_count(engine, shown);
-	if (!engine->first_shown)
-	{
-		engine->first_shown = TRUE;
-		if (time != VC_TIME_UNKNOWN)
-			clock_place(&engine->clock, time); /* a move lands on a key frame before the time asked for: the film goes on from there */
-		engine_clock_start(engine);
-	}
-}
-
-/**
- * frame_late() - Whether the first waiting picture comes too late to be shown.
- * @engine: the engine
- * @frame:  the picture, its time come
- * @now:    the film's time
- *
- * Return: TRUE when the picture behind it is due as well, or it is further behind the clock than LATE_LIMIT.
- */
-static BOOL frame_late(const struct engine *engine, const struct VCFrame *frame, VCTime now)
-{
-	const struct VCFrame *next = engine->ready_frames[(engine->ready_head + 1) % READY_FRAMES];
-	if (engine->ready_count > 1 && next->Pts != VC_TIME_UNKNOWN && next->Pts <= now)
-		return TRUE;
-	return frame->Pts != VC_TIME_UNKNOWN && now - frame->Pts > LATE_LIMIT;
-}
-
-/**
- * frames_show() - Show the waiting pictures whose time has come.
- * @engine: the engine
- *
- * The first picture after an open or a seek is shown at once, playing or
- * not.  A picture whose successor is due as well is dropped, and so is one
- * further behind the clock than LATE_LIMIT: showing costs time, and only
- * pictures not shown let the video catch the clock up again.  For a picture
- * not yet due the engine's timer is set.  While the display is busy with the
- * last picture nothing is shown; it signals the engine when it is done.
- */
-static void frames_show(struct engine *engine)
-{
-	while (engine->ready_count != 0 && !display_busy(engine->display))
-	{
-		const struct VCFrame *frame = engine->ready_frames[engine->ready_head];
-		if (!engine->first_shown)
-		{
-			ready_take(engine, TRUE);
-			continue;
-		}
-		if (engine->state != ENGINE_PLAYING)
-			break;
-		VCTime now = clock_now(&engine->clock);
-		if (frame->Pts != VC_TIME_UNKNOWN && frame->Pts > now)
-		{
-			engine_wake_in(engine, frame->Pts - now);
-			break;
-		}
-		BOOL late = frame_late(engine, frame, now);
-		TRACE_VALUE(late ? TRACE_DROPPED : TRACE_SHOWN, now > frame->Pts ? now - frame->Pts : 0);
-		ready_take(engine, !late);
-	}
+	if (skip_jump_take(&engine->skip))
+		video_jump(engine);
 }
 
 /**
@@ -583,8 +414,8 @@ void video_pump(struct engine *engine)
 	if (taken == ITEMS_A_PASS)
 		Signal(FindTask(NULL), 1UL << engine->video_signal); /* more may wait: another pass, after the commands */
 	video_feed(engine);
-	frames_show(engine);
-	skip_less(engine);
+	pictures_show(engine);
+	skip_follow(engine);
 	VCTime again = display_poll(engine->display);
 	if (again > 0)
 		engine_wake_in(engine, again);
@@ -593,19 +424,16 @@ void video_pump(struct engine *engine)
 /**
  * video_flush() - Drop what the decoder holds, for a seek.
  * @engine: the engine
- *
- * The pictures late after the move do not make the decoder skip (video_calm()).
  */
 void video_flush(struct engine *engine)
 {
 	if (engine->video_decoder == NULL)
 		return;
-	ready_release(engine);
+	pictures_moved(engine);
 	VC_Flush(engine->video_decoder);
+	engine->head_sent_bytes = 0;
 	engine->video_end_sent = FALSE;
 	engine->video_done = FALSE;
-	engine->first_shown = FALSE;
-	engine->catching_up = TRUE;
-	engine->skip.key_last = VC_TIME_UNKNOWN; /* the next key frame does not follow the last one sent */
-	video_calm(engine);
+	engine->jumping = FALSE;
+	skip_moved(&engine->skip, clock_wall());
 }

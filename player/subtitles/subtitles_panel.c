@@ -13,6 +13,7 @@
 #include <proto/exec.h>
 
 #include "subtitles_private.h"
+#include "../display/display.h"
 
 #define SIZE_ROWS_PART 45u /* the font's size: the picture's rows divided by this */
 #define SIZE_SMALLEST 10u
@@ -28,7 +29,7 @@ void panel_free(struct panel *panel)
 {
 	for (ULONG i = 0; i < PANEL_GLYPHS; i++)
 		FreeVec(panel->glyphs[i].bytes);
-	FreeVec(panel->mask);
+	FreeVec(panel->mask.bytes);
 	memset(panel, 0, sizeof(*panel));
 }
 
@@ -151,8 +152,8 @@ static void panel_make(struct subtitles *subtitles, const char *text, const stru
 	size = size < SIZE_SMALLEST ? SIZE_SMALLEST : size > SIZE_LARGEST ? SIZE_LARGEST : size;
 	if (panel->font_size != size && !panel_glyphs_render(subtitles, size))
 		return;
-	FreeVec(panel->mask);
-	panel->mask = NULL;
+	FreeVec(panel->mask.bytes);
+	panel->mask = (struct plane){0};
 
 	ULONG lines;
 	ULONG gap = panel_gap(panel);
@@ -166,9 +167,7 @@ static void panel_make(struct subtitles *subtitles, const char *text, const stru
 		return;
 	memset(mask.bytes, BOX_GREY, mask.width * mask.height);
 	panel_draw_text(panel, &mask, text, gap);
-	panel->mask = mask.bytes;
-	panel->mask_width = mask.width;
-	panel->mask_height = mask.height;
+	panel->mask = mask;
 }
 
 /**
@@ -181,20 +180,19 @@ static void panel_make(struct subtitles *subtitles, const char *text, const stru
  */
 void subtitles_draw_panel(struct subtitles *subtitles, const char *text, ULONG version, const struct VCFrame *frame, ULONG format)
 {
-	ULONG bytes = pixel_bytes(format);
+	ULONG bytes = display_format_bytes(format);
 	if (subtitles == NULL || subtitles->font == NULL || bytes == 0)
 		return;
 
 	struct panel *panel = &subtitles->panel;
-	if (panel->mask == NULL || panel->text_version != version || panel->frame_rows != (ULONG)frame->Crop.Height)
+	if (panel->mask.bytes == NULL || panel->text_version != version || panel->frame_rows != (ULONG)frame->Crop.Height)
 	{
 		panel_make(subtitles, text, frame);
 		panel->text_version = version;
 		panel->frame_rows = (ULONG)frame->Crop.Height;
 	}
-	if (panel->mask == NULL)
+	if (panel->mask.bytes == NULL)
 		return;
-	struct plane mask = {.bytes = panel->mask, .width = panel->mask_width, .height = panel->mask_height};
 	ULONG gap = panel_gap(panel);
-	plane_put(&mask, frame, bytes, (ULONG)frame->Crop.X + gap, (ULONG)frame->Crop.Y + gap, TRUE);
+	plane_put(&panel->mask, frame, bytes, (ULONG)frame->Crop.X + gap, (ULONG)frame->Crop.Y + gap, TRUE);
 }

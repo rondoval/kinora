@@ -111,7 +111,9 @@
 
 ; The video libraries talk to the VideoCore through vchiq.device, which comes
 ; with the Emu68 driver stack; the player shows pictures through Picasso96 and
-; plays sound through AHI.
+; plays sound through AHI.  Films over the network need AmiSSL 6.1 or later,
+; HTTP too: getversion gives its master's version times 65536 plus revision,
+; 0 without it.
 (set #missing "")
 (if (NOT (exists "DEVS:vchiq.device" (noreq)))
     (set #missing (cat #missing "* vchiq.device, from the Emu68 driver stack\n"))
@@ -121,6 +123,9 @@
 )
 (if (NOT (exists "DEVS:ahi.device" (noreq)))
     (set #missing (cat #missing "* AHI\n"))
+)
+(if (< (getversion "LIBS:amisslmaster.library") (+ (* 6 65536) 1))
+    (set #missing (cat #missing "* AmiSSL 6.1 or later, for films over the network\n"))
 )
 (if (<> #missing "")
     (if (NOT
@@ -140,10 +145,11 @@
                         "through vchiq.device: install it with the\n"
                         "Emu68 driver stack's Install script.  Kinora\n"
                         "shows the picture through Picasso96 and plays\n"
-                        "the sound through AHI.  Everything can be\n"
-                        "installed first and the missing parts later;\n"
-                        "until then films do not open.  The ReadMe\n"
-                        "says where each part comes from."
+                        "the sound through AHI, and opens films over\n"
+                        "the network through AmiSSL.  Everything can\n"
+                        "be installed first and the missing parts\n"
+                        "later; until then films do not open.  The\n"
+                        "ReadMe says where each part comes from."
                     )
                 )
                 (default 1)

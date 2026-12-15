@@ -38,7 +38,7 @@ AUDIO="--disable-avformat --enable-swresample
 VIDEO="--disable-avformat --disable-swresample
 	--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora
 	--enable-parser=mpegvideo,mpeg4video"
-CLIPS="main10 radio hls 7" # the clips' list below: a new one makes everything again
+CLIPS="main10 radio hls 7 mpeg1_ip skip jump sparse mute hour groups" # the clips' list below: a new one makes everything again
 
 # The material made from another list or configurations is made again
 STAMP=$(printf '%s\n' "$DEMUXER" "$AUDIO" "$VIDEO" "$CLIPS" "$(cat "$SOURCE/.kinora-source")" | sha256sum | cut -d' ' -f1)
@@ -157,6 +157,14 @@ $FF -i plain.mkv -f lavfi -t 40 -i sine=frequency=880:sample_rate=48000 -i plain
 	-map 0:v -map 0:a -map 1:a -map 2 -map_metadata 3 -map_chapters 3 -c:v copy -c:a:0 copy -c:a:1 ac3 -ac:a:1 2 -c:s srt \
 	-metadata:s:a:0 language=eng -metadata:s:a:0 title=Low -metadata:s:a:1 language=pol -metadata:s:a:1 title=High \
 	-metadata:s:s:0 language=eng film.mkv
+# the plain film with a sound track that has gaps: none before 3 s nor from 8 to 12 s; and with one that holds nothing
+$FF -i plain.mkv -itsoffset 3 -i plain.mkv -map 0:v -map 1:a -t 16 -c copy -bsf:a "noise=drop='between(pts*tb,8,12)'" sparse.mkv
+$FF -i plain.mkv -map 0:v -map 0:a -t 8 -c copy -bsf:a noise=drop=1 mute.mkv
+# its first twenty seconds as a broadcast's recording comes: a transport stream whose clock stands at an hour
+$FF -i plain.mkv -t 20 -c copy -output_ts_offset 3600 hour.ts
+# a transport stream whose key frames are ten seconds apart
+$FF -f lavfi -i testsrc2=s=640x360:r=25:d=30 -f lavfi -i sine=f=440:d=30:r=48000 -c:v libx264 -preset veryfast \
+	-x264-params keyint=250:min-keyint=250:scenecut=0 -c:a aac groups.ts
 # a short film for the playlist
 $FF -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=660:sample_rate=48000 -t 6 \
 	-c:v libx264 -pix_fmt yuv420p -g 25 -c:a aac -ac 2 short.mkv
@@ -192,6 +200,17 @@ video_clip h263.mkv "$CIF" -c:v h263 -b:v 800k -g 50
 video_clip flv1.mkv "$MOVING" -c:v flv -b:v 1200k -g 50
 video_clip theora.mkv "$MOVING" -c:v libtheora -b:v 1200k -g 50
 $FF $MOVING -an -c:v libvpx -b:v 1200k vp8.webm
+# the engine's skipping (architecture 6.3): twenty seconds of 1080p50 MPEG-2, more than the 68k decodes in real time,
+# with B-pictures and without; and MPEG-4 Part 2 whose every fifth picture has the time of the one before (FFmpeg's
+# setts filter: the encoder's time base is the frame rate's)
+HEAVY="-f lavfi -i testsrc2=s=1920x1080:r=50:d=20 -an -c:v mpeg2video -q:v 8 -g 12"
+# shellcheck disable=SC2086
+$FF $HEAVY -bf 2 heavy_b.ts
+# shellcheck disable=SC2086
+$FF $HEAVY -bf 0 heavy_ip.ts
+# shellcheck disable=SC2086
+$FF $MOVING -an -c:v mpeg4 -b:v 1200k -bf 0 -g 25 \
+	-bsf:v "setts=pts=if(eq(mod(N\,5)\,3)\,PTS-1\,PTS):dts=if(eq(mod(N\,5)\,3)\,DTS-1\,DTS)" mistimed.mkv
 # a second of 10-bit H.265 above 1080p, which rpivid.codec refuses: the player's word on a film that does not open
 $FF -f lavfi -i testsrc2=s=2048x1152:r=25:d=1 -an -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p10le main10.mkv
 
@@ -200,6 +219,9 @@ $FF -f lavfi -i testsrc2=s=2048x1152:r=25:d=1 -an -c:v libx265 -x265-params log-
 video_clip xvid.avi "$MOVING" -c:v libxvid -b:v 1200k -bf 2 -g 50
 video_clip divx3.avi "$MOVING" -c:v msmpeg4 -b:v 1200k -g 50 -vtag DIV3
 video_clip mpeg1.mpg "$MOVING" -c:v mpeg1video -b:v 2M -bf 2 -g 15
+# MPEG-1 without B-pictures, its pictures small enough that a PES packet often holds two and leaves the second
+# untimed: its time comes from the decode delay the parser tells (FFmpeg patch 0006)
+video_clip mpeg1_ip.mpg "$MOVING" -c:v mpeg1video -b:v 300k -bf 0 -g 15
 video_clip mpeg2.vob "$PAL" -vf "$INTERLACE" -r 25 -c:v mpeg2video -b:v 5M -bf 2 -g 12 -flags +ilme+ildct -top 1 -alternate_scan 1
 # shellcheck disable=SC2086
 $FF $MOVING -an -c:v mpeg4 -b:v 1200k -bf 1 -g 50 -vtag DX50 divx_unpacked.avi
@@ -211,11 +233,17 @@ video_references divx_packed.avi
 # first twenty seconds in two-second segments of a transport stream, a recorded playlist (which the test server also
 # plays live, a window moving along it); its first twelve as fragmented MP4, the sound a rendition of its own under a
 # master; and a master of four variants of four seconds: 360p and 720p H.264, which fit a 1080p screen, 4K H.264,
-# which the VideoCore does not decode, and 10-bit 4K H.265, which rpivid.codec takes only up to 1080p
+# which the VideoCore does not decode, and 10-bit 4K H.265, which rpivid.codec takes only up to 1080p; and a stream
+# whose server starts its times again (which the test server plays live): eight seconds of the plain film timed from
+# 20,000 s, then the next eight timed from 600 s, so far below the first that FFmpeg takes the transport stream's
+# 33-bit clock for gone round and adds 2^33 ticks (26.5 hours), as a live channel's "no signal" stub did; and the
+# first twenty seconds again as one file, each segment a byte range of it (EXT-X-BYTERANGE)
 HLS_VOD="-f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type vod"
-mkdir -p hls_ts hls_fmp4 hls_variants
+mkdir -p hls_ts hls_single hls_fmp4 hls_variants hls_jump
 # shellcheck disable=SC2086
 $FF -i plain.mkv -t 20 -c copy $HLS_VOD -hls_segment_filename hls_ts/seg%02d.ts hls_ts/index.m3u8
+# shellcheck disable=SC2086
+$FF -i plain.mkv -t 20 -c copy $HLS_VOD -hls_flags single_file hls_single/index.m3u8
 # shellcheck disable=SC2086
 $FF -i plain.mkv -t 12 -map 0:v -map 0:a -c copy $HLS_VOD -hls_segment_type fmp4 \
 	-var_stream_map "v:0,agroup:sound a:0,agroup:sound,language:eng,default:yes" -master_pl_name master.m3u8 \
@@ -245,8 +273,27 @@ printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' \
 printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' '#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=640x360' 'v2160/index.m3u8' \
 	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"' 'v720/index.m3u8' \
 	> hls_variants/misleading.m3u8
+hls_jump_part() # <name> <first second> <time of its first packet>
+{
+	# shellcheck disable=SC2086
+	$FF -ss "$2" -i plain.mkv -t 8 -c copy -output_ts_offset "$3" $HLS_VOD -hls_segment_filename "hls_jump/$1%d.ts" \
+		"hls_jump/$1.m3u8"
+}
+hls_jump_part before 0 20000
+hls_jump_part after 8 600
+{
+	printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' '#EXT-X-TARGETDURATION:2' '#EXT-X-MEDIA-SEQUENCE:0' \
+		'#EXT-X-PLAYLIST-TYPE:VOD'
+	grep -A1 '^#EXTINF' hls_jump/before.m3u8 | grep -v '^--$'
+	echo '#EXT-X-DISCONTINUITY'
+	grep -A1 '^#EXTINF' hls_jump/after.m3u8 | grep -v '^--$'
+	echo '#EXT-X-ENDLIST'
+} > hls_jump/index.m3u8
+rm hls_jump/before.m3u8 hls_jump/after.m3u8
 ./pkcount hls_ts/index.m3u8 > hls_ts/index.m3u8.ffprobe
+./pkcount hls_single/index.m3u8 > hls_single/index.m3u8.ffprobe
 ./pkcount hls_fmp4/master.m3u8 > hls_fmp4/master.m3u8.ffprobe
+./pkcount hls_jump/index.m3u8 > hls_jump/index.m3u8.ffprobe
 
 printf '%s\n' "$STAMP" > .complete
 echo "material in $OUT"

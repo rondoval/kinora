@@ -7,11 +7,14 @@
 #define KINORA_GUI_H
 
 #include <exec/types.h>
+#include <workbench/startup.h>
 
-/* What the player was started with */
+/* The films the player was started with: named in a shell, or the icons it was started with from the Workbench */
 struct gui_setup
 {
-	CONST_STRPTR *files; /* the films to play, a NULL at their end; NULL for none */
+	CONST_STRPTR *files;       /* their paths and addresses, a NULL at their end; NULL for none */
+	const struct WBArg *icons; /* their icons */
+	LONG icon_count;           /* how many; 0 for none */
 };
 
 int gui_run(const struct gui_setup *setup);

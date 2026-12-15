@@ -32,6 +32,8 @@ add_executable(ffmpegaudio_codec
     ffmpeg/codec_lib.c
     ffmpeg/codec_table.c
     ffmpeg/codec_session.c
+    ffmpeg/codec_convert.c
+    ${CMAKE_SOURCE_DIR}/ffmpeg/decoder_alloc.c
 )
 target_compile_options(ffmpegaudio_codec PRIVATE ${KINORA_COMPILE_OPTIONS})
 target_include_directories(ffmpegaudio_codec PRIVATE

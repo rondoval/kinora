@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * audio_out.c - the player's sound (audio_out.h has the model): the
- * engine's calls, the ring, and the audio task, which plays through one of
- * the two ways to AHI (audio_private.h).
+ * engine's calls, and the audio task, which plays what they put into the ring
+ * through one of the two ways to AHI (audio_private.h).
  *
  * The engine and the audio task share the ring, the run flag, the volume,
  * the delay and the chunks' times under one semaphore.  The task is started
@@ -18,7 +18,6 @@
 #include <dos/dos.h>
 #include <dos/dostags.h>
 #include <devices/ahi.h>
-#include <libraries/audiocodec.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 
@@ -28,119 +27,6 @@
 #define TASK_PRIORITY 10      /* above the priorities AmiKit's Executive moves tasks between */
 #define TASK_STACK 16384
 #define STALL_TIME 2000000    /* microseconds without a block coming back from AHI, or a buffer starting, after which AHI is started anew */
-#define MARK_TOLERANCE 2000   /* microseconds a write's time may stray and still follow on (Matroska rounds to 1 ms) */
-
-/**
- * at_or_after() - Whether one position is at or after another, across the positions' wrap.
- * @position: the position
- * @other:    the one it is compared with
- *
- * Return: TRUE if @position is at @other or after it.
- */
-static BOOL at_or_after(ULONG position, ULONG other)
-{
-	return (LONG)(position - other) >= 0;
-}
-
-/**
- * mark_follow() - The film time of a sample frame, following on from a mark.
- * @mark:     a mark at or before the frame
- * @position: the frame's position
- * @rate:     sample frames per second
- *
- * Return: the time.
- */
-static VCTime mark_follow(const struct mark *mark, ULONG position, ULONG rate)
-{
-	return mark->time + (VCTime)(position - mark->position) * MICROSECONDS_PER_SECOND / rate;
-}
-
-/**
- * ring_mark() - Note the film time of a write's first sample frame, unless it follows on from the last mark.
- * @ring:     the ring
- * @position: the frame's position
- * @time:     its film time
- * @rate:     sample frames per second
- *
- * With the table full the write follows on from the last mark.
- */
-static void ring_mark(struct ring *ring, ULONG position, VCTime time, ULONG rate)
-{
-	if (ring->mark_count != 0)
-	{
-		VCTime off = time - mark_follow(&ring->marks[ring->mark_count - 1], position, rate);
-		if (off <= MARK_TOLERANCE && off >= -MARK_TOLERANCE)
-			return;
-	}
-	if (ring->mark_count < MARKS)
-		ring->marks[ring->mark_count++] = (struct mark){.position = position, .time = time};
-}
-
-/**
- * ring_head_time() - The film time of the head sample frame.
- * @ring: the ring
- * @rate: sample frames per second
- *
- * The head is timed from the last mark at or before it.  A mark is done
- * with only once the head has reached the one after it, so the marks
- * before that last one are dropped, and it moves up to the first place.
- * It is then moved towards the head in whole seconds: the distance stays
- * short of the positions' wrap, and whole seconds take nothing from the
- * times.
- *
- * Return: the time, VC_TIME_UNKNOWN when no mark is at or before the head.
- */
-static VCTime ring_head_time(struct ring *ring, ULONG rate)
-{
-	ULONG timing = 0; /* the last mark at or before the head: the one that times it */
-	while (timing + 1 < ring->mark_count && at_or_after(ring->head_position, ring->marks[timing + 1].position))
-		timing++;
-	if (timing != 0)
-	{
-		ring->mark_count -= timing;
-		memmove(ring->marks, ring->marks + timing, ring->mark_count * sizeof(ring->marks[0])); /* at a gap only: the head reached a later mark */
-	}
-	if (ring->mark_count == 0 || !at_or_after(ring->head_position, ring->marks[0].position))
-		return VC_TIME_UNKNOWN;
-	struct mark *first = &ring->marks[0];
-	ULONG seconds = (ring->head_position - first->position) / rate;
-	first->position += seconds * rate;
-	first->time += (VCTime)seconds * MICROSECONDS_PER_SECOND;
-	return mark_follow(first, ring->head_position, rate);
-}
-
-/**
- * ring_take() - Move a chunk's worth of sample frames from the ring.
- * @out:     the output, its lock held
- * @samples: gets chunk_frames sample frames
- * @time:    gets the film's time of the first, VC_TIME_UNKNOWN when the ring gave none
- *
- * What the ring cannot fill is silence.
- */
-static void ring_take(struct audio_out *out, APTR samples, VCTime *time)
-{
-	/* what the chunk takes: nothing while stopped, else as much as waits, a chunk's worth at most */
-	ULONG frames = out->running ? out->ring.count : 0;
-	if (frames > out->chunk_frames)
-		frames = out->chunk_frames;
-
-	VCTime head_time = ring_head_time(&out->ring, out->setup.rate);
-	*time = frames != 0 ? head_time : VC_TIME_UNKNOWN;
-
-	/* the frames may wrap: first those from the head to the ring's end, then the rest from its start */
-	ULONG first = out->ring.capacity - out->ring.head;
-	if (first > frames)
-		first = frames;
-	UBYTE *bytes = samples;
-	memcpy(bytes, out->ring.samples + out->ring.head * out->frame_bytes, first * out->frame_bytes);
-	memcpy(bytes + first * out->frame_bytes, out->ring.samples, (frames - first) * out->frame_bytes); /* 0 bytes when nothing wraps */
-	memset(bytes + frames * out->frame_bytes, 0, (out->chunk_frames - frames) * out->frame_bytes);     /* the chunk's rest: silence */
-
-	/* the frames taken leave the ring */
-	out->ring.head = (out->ring.head + frames) % out->ring.capacity;
-	out->ring.count -= frames;
-	out->ring.head_position += frames;
-}
 
 /**
  * chunk_make() - Give a chunk room for its sample frames, silent.
@@ -151,7 +37,7 @@ static void ring_take(struct audio_out *out, APTR samples, VCTime *time)
  */
 BOOL chunk_make(struct audio_out *out, struct chunk *chunk)
 {
-	chunk->samples = AllocVec(out->chunk_frames * out->frame_bytes, MEMF_PUBLIC | MEMF_CLEAR);
+	chunk->samples = AllocVec(out->chunk_frames * out->ring.frame_bytes, MEMF_PUBLIC | MEMF_CLEAR);
 	chunk->time = VC_TIME_UNKNOWN;
 	return chunk->samples != NULL;
 }
@@ -174,8 +60,10 @@ void chunk_free(struct chunk *chunk)
 void chunk_fill(struct audio_out *out, struct chunk *chunk)
 {
 	ObtainSemaphore(&out->lock);
-	ring_take(out, chunk->samples, &chunk->time);
+	chunk->time = VC_TIME_UNKNOWN;
+	ULONG frames = out->running ? audio_ring_take(&out->ring, chunk->samples, out->chunk_frames, &chunk->time) : 0;
 	ReleaseSemaphore(&out->lock);
+	memset((UBYTE *)chunk->samples + frames * out->ring.frame_bytes, 0, (out->chunk_frames - frames) * out->ring.frame_bytes);
 	Signal(out->setup.listener, out->setup.signal);
 }
 
@@ -270,11 +158,12 @@ struct audio_out *audio_out_open(const struct audio_setup *setup, LONG *error)
 	out->delay = setup->delay;
 	InitSemaphore(&out->lock);
 	out->sample_type = setup->channels == AUDIO_SURROUND_CHANNELS ? AHIST_L7_1 : setup->wide ? AHIST_S32S : AHIST_S16S;
-	out->frame_bytes = setup->channels * (setup->wide ? sizeof(LONG) : sizeof(WORD));
 	out->chunk_frames = setup->rate / BLOCKS_A_SECOND; /* the larger of the two ways' sizes; the task sets its own */
-	out->ring.capacity = setup->rate / RING_PART_OF_SECOND;
 	out->volume = AUDIO_VOLUME_FULL;
-	out->ring.samples = AllocVec(out->ring.capacity * out->frame_bytes, MEMF_PUBLIC);
+	out->ring.rate = setup->rate;
+	out->ring.capacity = setup->rate / RING_PART_OF_SECOND;
+	out->ring.frame_bytes = setup->channels * (setup->wide ? sizeof(LONG) : sizeof(WORD));
+	out->ring.samples = AllocVec(out->ring.capacity * out->ring.frame_bytes, MEMF_PUBLIC);
 	if (out->ring.samples != NULL && out->chunk_frames != 0)
 		*error = task_start(out);
 	if (*error != 0)
@@ -314,7 +203,7 @@ void audio_out_close(struct audio_out *out)
 ULONG audio_out_room(struct audio_out *out)
 {
 	ObtainSemaphore(&out->lock);
-	ULONG room = out->ring.capacity - out->ring.count;
+	ULONG room = audio_ring_room(&out->ring);
 	ReleaseSemaphore(&out->lock);
 	return room;
 }
@@ -342,33 +231,9 @@ ULONG audio_out_queued(struct audio_out *out)
 ULONG audio_out_write(struct audio_out *out, CONST_APTR samples, ULONG frames, VCTime time)
 {
 	ObtainSemaphore(&out->lock);
-	/* no more than the ring has room for */
-	ULONG room = out->ring.capacity - out->ring.count;
-	if (frames > room)
-		frames = room;
-
-	/* the tail, where the first new frame goes, is count frames after the head, round the buffer's end */
-	ULONG tail = (out->ring.head + out->ring.count) % out->ring.capacity;
-
-	/*
-	 * The frames may wrap: first those from the tail to the buffer's end,
-	 * then the rest from its start, up to the head at most since frames is
-	 * no more than room.  With the head after the tail (the waiting frames
-	 * wrap) the room is all between the two, so nothing wraps.
-	 */
-	ULONG first = out->ring.capacity - tail;
-	if (first > frames)
-		first = frames;
-	memcpy(out->ring.samples + tail * out->frame_bytes, samples, first * out->frame_bytes);
-	/* 0 bytes when nothing wraps */
-	memcpy(out->ring.samples, (const UBYTE *)samples + first * out->frame_bytes, (frames - first) * out->frame_bytes);
-
-	/* the first new frame's position is the frames played plus those waiting; its time is marked unless it follows on */
-	if (frames != 0 && time != VC_TIME_UNKNOWN)
-		ring_mark(&out->ring, out->ring.head_position + out->ring.count, time, out->setup.rate);
-	out->ring.count += frames;
+	ULONG taken = audio_ring_write(&out->ring, samples, frames, time);
 	ReleaseSemaphore(&out->lock);
-	return frames;
+	return taken;
 }
 
 /**
@@ -443,10 +308,7 @@ void audio_out_run(struct audio_out *out, BOOL run)
 void audio_out_flush(struct audio_out *out)
 {
 	ObtainSemaphore(&out->lock);
-	out->ring.head = 0;
-	out->ring.count = 0;
-	out->ring.head_position = 0;
-	out->ring.mark_count = 0;
+	audio_ring_flush(&out->ring);
 	/* what AHI holds is sound from before: the clock is not to follow it */
 	for (ULONG i = 0; i < BLOCKS; i++)
 		out->device.blocks[i].chunk.time = VC_TIME_UNKNOWN;
@@ -476,45 +338,3 @@ void audio_out_delay(struct audio_out *out, VCTime delay)
 	out->delay = delay;
 	ReleaseSemaphore(&out->lock);
 }
-
-/* audiocodec.library's channels in the order of AHI's 7.1 sample frame: FL FR RL RR SL SR C LFE */
-static const ULONG surround_order[AUDIO_SURROUND_CHANNELS] = {
-    ACCH_FrontLeft, ACCH_FrontRight, ACCH_BackLeft, ACCH_BackRight, ACCH_SideLeft, ACCH_SideRight, ACCH_FrontCenter, ACCH_LFE,
-};
-
-/**
- * audio_out_placement() - Work out where AHI's 7.1 channels are in a decoder's sample frame.
- * @layout:    ACCH_*: the decoder's channels, in the order of their bits
- * @placement: gets the placement for audio_out_place(); a channel the stream lacks is silent, one AHI has no place for is dropped
- */
-void audio_out_placement(ULONG layout, struct audio_placement *placement)
-{
-	placement->layout = layout;
-	placement->channels = 0;
-	for (ULONG i = 0; i < AUDIO_SURROUND_CHANNELS; i++)
-		placement->source[i] = -1;
-	for (ULONG bit = 1; bit != 0; bit <<= 1)
-	{
-		if ((layout & bit) == 0)
-			continue;
-		for (ULONG i = 0; i < AUDIO_SURROUND_CHANNELS; i++)
-			if (surround_order[i] == bit)
-				placement->source[i] = (BYTE)placement->channels;
-		placement->channels++;
-	}
-}
-
-/**
- * audio_out_place() - Put decoded 32-bit sample frames into AHI's 7.1 sample frames.
- * @samples:   the decoder's sample frames (ACF_S32)
- * @frames:    how many
- * @placement: where AHI's channels are in them, worked out for their layout
- * @placed:    gets @frames sample frames of eight
- */
-void audio_out_place(const LONG *samples, ULONG frames, const struct audio_placement *placement, LONG *placed)
-{
-	for (ULONG frame = 0; frame < frames; frame++, samples += placement->channels, placed += AUDIO_SURROUND_CHANNELS)
-		for (ULONG i = 0; i < AUDIO_SURROUND_CHANNELS; i++)
-			placed[i] = placement->source[i] >= 0 ? samples[placement->source[i]] : 0;
-}
-

@@ -2,7 +2,8 @@
 /*
  * display_private.h - the display's own structures.
  *
- *   display.c          a place opened and closed, pixel formats, the bars made black, and each call sent to the way the place asks for
+ *   display.c          a place opened and closed, the picture's shape, the bars made black, and each call sent to the way the place asks for
+ *   display_format.c   the pixel formats, and the one to ask a decoder for
  *   display_window.c   pictures copied into a box of a window
  *   display_screen.c   pictures written into the parts of a screen's bitmap and shown by scrolling
  */

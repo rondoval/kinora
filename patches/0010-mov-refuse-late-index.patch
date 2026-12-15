@@ -1,0 +1,20 @@
+Kinora: an MP4 film with its index at the end is refused where it cannot be moved in (docs/architecture.md, section 4.1)
+
+Most programs write an MP4 film's index (moov) behind its samples (mdat). Over an input that cannot
+seek, mov.c read through all the samples to reach it, for a film over the network the whole
+download, opened the film, and then failed to go back to the first sample: the film ended with
+nothing shown. It is now refused at the samples, with an error of its own that tells the library
+why.
+
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -1422,6 +1422,9 @@
+ {
+     if (atom.size == 0) /* wrong one (MP4) */
+         return 0;
++    /* Kinora: the index comes after the samples, and there is no way back to them from there */
++    if (!c->found_moov && !(pb->seekable & AVIO_SEEKABLE_NORMAL))
++        return AVERROR(ESPIPE);
+     c->found_mdat=1;
+     return 0; /* now go for moov */
+ }

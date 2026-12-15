@@ -5,7 +5,8 @@
  *   codec_lib.c       the library: its name, its function table, the calls' entry points
  *   codec_table.c     the codec rows, and FFmpeg's decoder for a session
  *   codec_session.c   a session: its objects, the client's calls, the items handed out
- *   codec_process.c   the session's process: packets into FFmpeg's decoder, pictures out
+ *   codec_process.c   the session's process: what it does next, its start and end
+ *   codec_decoder.c   FFmpeg's part of a session: packets into its decoder, pictures out
  *   codec_frames.c    the frames FFmpeg decodes into (get_buffer2), in sets of one shape
  *   codec_memory.c    their pictures' memory, within the VPU's reach
  *
@@ -134,7 +135,7 @@ struct session
 	BOOL flush_pending;              /* VCB_Flush(): the process flushes FFmpeg before its next packet */
 	ULONG generation;                /* counts the flushes: a picture decoded before one is dropped */
 
-	/* FFmpeg's part: the process's own, touched only with FFmpeg's lock held */
+	/* FFmpeg's part (codec_decoder.c): the process's own, touched only with FFmpeg's lock held */
 	AVCodecContext *decoder;         /* FFmpeg's decoder */
 	AVCodecParserContext *parser;    /* for a session that is not framed and a codec that has one; else NULL */
 	AVPacket *picture;               /* the picture being built from the client's pieces, then sent; empty (buf NULL) between */
@@ -171,6 +172,12 @@ struct packet *packet_of_node(struct Node *node);
 /* codec_process.c */
 LONG process_start(struct session *session);
 void process_stop(struct session *session);
+
+/* codec_decoder.c: all with FFmpeg's lock held */
+LONG decoder_make(struct session *session, const struct VCSessionParams *params);
+void decoder_free(struct session *session);
+BOOL decoder_take(struct session *session, struct VCPacket *packet);
+BOOL decoder_flush(struct session *session);
 
 /* codec_frames.c */
 int frames_get_buffer(AVCodecContext *decoder, AVFrame *frame, int flags);

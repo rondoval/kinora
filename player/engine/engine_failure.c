@@ -8,13 +8,17 @@
  * on it; the table gives each pair its sentence and what follows it.
  */
 #include <stdio.h>
+#include <string.h>
 #include <proto/dos.h>
 
 #include "engine_private.h"
 
-#define ARRAY_COUNT(array) (sizeof(array) / sizeof((array)[0]))
 #define DETAIL_SIZE 96 /* what follows a sentence, with its NUL */
 #define FAULT_SIZE 80  /* the file system's word on an IoErr(), with its NUL: within a detail */
+#define HOST_SIZE 64   /* a host's name as said, with its NUL: cut to fit */
+#define HTTP_UNAUTHORIZED 401
+#define HTTP_FORBIDDEN 403
+#define HTTP_NOT_FOUND 404
 
 /* What follows a reason's sentence */
 enum reason_detail : UBYTE
@@ -23,6 +27,8 @@ enum reason_detail : UBYTE
 	DETAIL_DOS,   /* the file system's word on engine->error_cause, an IoErr() */
 	DETAIL_VIDEO, /* the video stream's codec and size */
 	DETAIL_CODE,  /* engine->error_cause as a number */
+	DETAIL_HOST,  /* the host of the film's address */
+	DETAIL_HTTP,  /* engine->error_cause, an HTTP status */
 };
 
 /* One reason: the failure it is for and how it is said */
@@ -37,8 +43,11 @@ struct reason
 /* The reasons, a cause's own before its error's row for any cause */
 static const struct reason reasons[] = {
     {ENGINE_ERR_NOMEM,    0,                 "There was not enough memory",                                                  DETAIL_NONE},
+    {ENGINE_ERR_ENDED,    0,                 "Its opening was ended",                                                        DETAIL_NONE},
+    {ENGINE_ERR_PLAYLIST, 0,                 "The playlist at the address names nothing to play",                            DETAIL_NONE},
     {ENGINE_ERR_FILE,     0,                 "The file could not be read",                                                   DETAIL_DOS},
     {ENGINE_ERR_FORMAT,   0,                 "Kinora does not read this kind of file",                                       DETAIL_NONE},
+    {ENGINE_ERR_SEEK,     0,                 "Its index is at its end, but the server sends files only from the start",      DETAIL_NONE},
     {ENGINE_ERR_NOSTREAM, 0,                 "Kinora decodes neither its video nor its sound",                               DETAIL_NONE},
     {ENGINE_ERR_VIDEO,    VCERR_UNSUPPORTED, "Its video is more than the decoder can do",                                    DETAIL_VIDEO},
     {ENGINE_ERR_VIDEO,    VCERR_NOBACKEND,   "No decoder takes its video",                                                   DETAIL_VIDEO},
@@ -46,6 +55,21 @@ static const struct reason reasons[] = {
     {ENGINE_ERR_VIDEO,    VCERR_NOMEM,       "There was not enough memory for its video",                                    DETAIL_NONE},
     {ENGINE_ERR_VIDEO,    VCERR_STREAM,      "Its video breaks the standard or is damaged",                                  DETAIL_VIDEO},
     {ENGINE_ERR_VIDEO,    0,                 "Its video decoder failed",                                                     DETAIL_CODE},
+    {ENGINE_ERR_NETWORK,  DMXNE_STACK,       "No TCP/IP stack is running",                                                   DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  DMXNE_AMISSL,      "Films over the network need AmiSSL 6.1 or later",                              DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  DMXNE_HOST,        "No host of that name was found",                                               DETAIL_HOST},
+    {ENGINE_ERR_NETWORK,  DMXNE_CONNECT,     "The server could not be reached",                                              DETAIL_HOST},
+    {ENGINE_ERR_NETWORK,  DMXNE_TIMEOUT,     "The server did not answer in time",                                            DETAIL_HOST},
+    {ENGINE_ERR_NETWORK,  DMXNE_CLOSED,      "The connection to the server broke",                                           DETAIL_HOST},
+    {ENGINE_ERR_NETWORK,  DMXNE_REDIRECTS,   "The server sent Kinora on too many times",                                     DETAIL_HOST},
+    {ENGINE_ERR_NETWORK,  DMXNE_PROTOCOL,    "The address is not http:// or https://, or the server's answer is no HTTP",   DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  DMXNE_TLS,         "The secure connection to the server failed",                                   DETAIL_HOST},
+    {ENGINE_ERR_NETWORK,  DMXNE_CERTIFICATE, "The server's certificate does not verify; the settings can let it through",    DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  DMXNE_PLAYLIST,    "The playlist holds nothing that plays",                                        DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  HTTP_UNAUTHORIZED, "The server asks for a user name and password",                                 DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  HTTP_FORBIDDEN,    "The server refuses it",                                                        DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  HTTP_NOT_FOUND,    "The server has no such film",                                                  DETAIL_NONE},
+    {ENGINE_ERR_NETWORK,  0,                 "The server answered with error",                                               DETAIL_HTTP},
 };
 
 /**
@@ -80,6 +104,32 @@ static void fault_write(LONG code, char *text, ULONG room)
 }
 
 /**
+ * host_write() - Write the host of the film's address, after a colon.
+ * @name: the film's address: "http://user:password@host:port/path", the user, the password and the port optional
+ * @text: gets ": " and the host; left as it is for an address without one
+ * @room: its bytes
+ *
+ * A password can contain an "@" itself, so the host starts after the last one.
+ */
+static void host_write(const char *name, char *text, ULONG room)
+{
+	const char *start = strstr(name, "//");
+	if (start == NULL)
+		return;
+	start += 2;
+	const char *end = start + strcspn(start, "/?#");
+	for (const char *at = start; at < end; at++)
+	{
+		if (*at == '@')
+			start = at + 1;
+	}
+	char host[HOST_SIZE];
+	snprintf(host, sizeof(host), "%.*s", (int)strcspn(start, ":/?#"), start);
+	if (host[0] != 0)
+		snprintf(text, room, ": %s", host);
+}
+
+/**
  * detail_write() - Write what follows a reason's sentence.
  * @engine: the engine
  * @detail: what to write
@@ -105,6 +155,12 @@ static void detail_write(const struct engine *engine, enum reason_detail detail,
 	case DETAIL_CODE:
 		if (engine->error_cause != 0)
 			snprintf(text, room, " (error %ld)", (long)engine->error_cause);
+		break;
+	case DETAIL_HOST:
+		host_write(engine->film_name, text, room);
+		break;
+	case DETAIL_HTTP:
+		snprintf(text, room, " %ld", (long)engine->error_cause);
 		break;
 	case DETAIL_NONE:
 		break;

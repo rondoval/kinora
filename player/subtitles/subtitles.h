@@ -5,11 +5,13 @@
  * into each picture before it is shown.
  *
  *   subtitles.c         the subtitles made and freed, their font, the frames they are written into made anew
+ *   subtitles_cues.c    the cues: from packets, from a SubRip file (parsers/subrip.h), those of a time found
  *   subtitles_text.c    a cue's text made plain: sound UTF-8, its markup turned into marks or dropped
- *   subtitles_cues.c    the cues: from packets, from a SubRip file, those of a time found
  *   subtitles_font.c    a font file opened with FreeType, its glyphs measured and drawn
- *   subtitles_layout.c  the cues of a time stacked at the picture's edges and drawn into masks
- *   subtitles_write.c   the masks written into each picture's frame, and what each stack left in each frame
+ *   subtitles_plane.c   what text is drawn into: coverage blended, made a mask, written into a frame
+ *   subtitles_layout.c  a cue cut into lines, and the lines drawn
+ *   subtitles_stack.c   the cues of a time stacked at the picture's edges
+ *   subtitles_write.c   the stacks written into each picture's frame, and what each left in each frame
  *   subtitles_panel.c   lines of plain text in a dark box in the picture's corner: the statistics
  *
  * All of it runs in the engine's task.  The text is UTF-8 from the file to

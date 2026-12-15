@@ -3,13 +3,16 @@
  * FilmInfo - what Kinora's libraries make of a film, and what they decode.
  *
  *   FilmInfo FILE,AUDIO/S,VIDEO/S,STREAM/K/N,PACKETS/K/N,ALL/S,SEEK/K/N,CHANNELS/K/N,BITS/K/N,TO/K,
- *            MD5/S,FORMAT/K,WIDTH/K/N,HEIGHT/K/N,SKIP/K/N,BACKEND/K,PRI/K/N
+ *            MD5/S,FORMAT/K,WIDTH/K/N,HEIGHT/K/N,SKIP/K/N,BACKEND/K,PRI/K/N,TRUSTALL/S,READ/K/N,
+ *            VARIANT/K/N,PLAYLIST/S
  *
  *   FilmInfo             the codecs: audiocodec.library's table and the video codec drivers'
  *                        decoder rows (VCInfo CODECS lists all of theirs, for people)
  *   FilmInfo film        the container as demuxer.library reads it, its streams and chapters;
- *                        PACKETS n lists the first n packets, ALL reads the whole file and
- *                        counts each stream's, SEEK ms moves there first
+ *                        PACKETS n lists the first n packets, ALL reads the whole film and
+ *                        counts each stream's packets, READ n does so for the first n (a radio
+ *                        has no end), SEEK ms moves there first.  A title that changes while
+ *                        the packets are read, as a radio's does, is printed as it comes
  *   FilmInfo film AUDIO  its sound decoded (STREAM n, else the first stream): CHANNELS n asks
  *                        for a mix-down, BITS 16 or 32 for the samples, TO a file for them
  *   FilmInfo film VIDEO  its video decoded as fast as it goes, a picture a packet as Kinora
@@ -21,15 +24,28 @@
  *                        leave pictures out (VCA_Skip: 1 those nothing refers to, 2 all but
  *                        the key frames), SEEK ms moves there after the first 50 pictures
  *
+ * The film is a file or an http:// or https:// address, with any of these:
+ *
+ *   TRUSTALL             goes on when the server's certificate does not verify
+ *   VARIANT n            an HLS film can come in several sizes and bit rates, its variants: they
+ *                        are always listed, and this plays the nth, from 0, instead of the one
+ *                        the library chooses
+ *   PLAYLIST             an address may answer with a playlist (.pls, M3U) instead of a film:
+ *                        this lists its entries and stops there, with the open failed
+ *                        (DMXERR_PLAYLIST).  Otherwise the library opens the first that works
+ *
  * A decode goes to the stream's end; PACKETS n stops it after the stream's first n packets
  * (a whole film decodes as long as it lasts, or longer, on the 68k).  Ctrl-C ends it too,
- * with what came out so far printed.  BACKEND names the codec driver to decode with (ACA_Backend, VCA_Backend); PRI runs at that
- * priority.  Each line is name=value pairs, some behind a word and a number ("stream 0:"):
- * what the tests read, and what a report of a film that does not play needs.
+ * with what came out so far printed.  BACKEND names the codec driver to decode with
+ * (ACA_Backend, VCA_Backend); PRI runs at that priority.  Each line is name=value pairs, some
+ * behind a word and a number ("stream 0:"): what the tests read, and what a report of a film
+ * that does not play needs.
  */
 #include <stdio.h>
+#include <string.h>
 #include <dos/dos.h>
 #include <dos/rdargs.h>
+#include <utility/hooks.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/demuxer.h>
@@ -37,10 +53,16 @@
 #include <libraries/videocodec.h>
 
 #include "filminfo.h"
+#include "playlist.h"
+#include "text.h"
+#include "utf8.h"
 
 static const char version_cookie[] __attribute__((used)) = "$VER: FilmInfo " KINORA_VERSION_TEXT " " KINORA_DATE;
 static const char template[] = "FILE,AUDIO/S,VIDEO/S,STREAM/K/N,PACKETS/K/N,ALL/S,SEEK/K/N,CHANNELS/K/N,BITS/K/N,TO/K,"
-                               "MD5/S,FORMAT/K,WIDTH/K/N,HEIGHT/K/N,SKIP/K/N,BACKEND/K,PRI/K/N";
+                               "MD5/S,FORMAT/K,WIDTH/K/N,HEIGHT/K/N,SKIP/K/N,BACKEND/K,PRI/K/N,TRUSTALL/S,READ/K/N,"
+                               "VARIANT/K/N,PLAYLIST/S";
+
+#define VARIANT_ANY (-1L) /* for DMXA_VariantHook: no variant has this number, so the library chooses one */
 
 struct Library *DemuxerBase;
 struct Library *AudioCodecBase;
@@ -65,7 +87,7 @@ static const struct decoding picture = {VIDEOCODEC_NAME, &VideoCodecBase, video_
  */
 long milliseconds(VCTime time)
 {
-	return time == VC_TIME_UNKNOWN ? -1L : (long)(time / MICROSECONDS_PER_MS);
+	return time == VC_TIME_UNKNOWN ? -1L : (long)(time / MICROSECONDS_PER_MILLISECOND);
 }
 
 /**
@@ -78,6 +100,17 @@ long milliseconds(VCTime time)
 ULONG number_of(const LONG *args, int index)
 {
 	return args[index] != 0 ? (ULONG) * (const LONG *)args[index] : 0;
+}
+
+/**
+ * read_ended_well() - Whether a film's packets were read as far as they were meant to be.
+ * @error: what the last DMX_ReadPacket() answered, 0 when none failed
+ *
+ * Return: FALSE for a failure, and for a break that ended a wait on the network.
+ */
+BOOL read_ended_well(LONG error)
+{
+	return error == 0 || error == DMXERR_END;
 }
 
 /**
@@ -161,6 +194,84 @@ static int stream_decode(struct DMXSource *source, const LONG *args, const struc
 }
 
 /**
+ * variants_show() - DMXA_VariantHook: print the variants of an HLS film, and say which to play.
+ * @hook:    the hook; its h_Data is VARIANT's number
+ * @object:  NULL
+ * @message: the variants
+ *
+ * Return: h_Data.
+ */
+static ULONG variants_show(struct Hook *hook asm("a0"), APTR object asm("a2"),
+                           struct DMXVariantMessage *message asm("a1"))
+{
+	(void)object;
+	for (ULONG i = 0; i < message->Count; i++)
+	{
+		const struct DMXVariant *variant = message->Variants[i];
+		printf("variant %lu: bandwidth=%lu width=%lu height=%lu frame_rate=%lu video=%lu depth=%lu audio=%lu\n",
+		       (unsigned long)i, (unsigned long)variant->Bandwidth, (unsigned long)variant->Width,
+		       (unsigned long)variant->Height, (unsigned long)variant->FrameRate, (unsigned long)variant->VideoCodec,
+		       (unsigned long)variant->VideoDepth, (unsigned long)variant->AudioCodec);
+	}
+	return (ULONG)hook->h_Data;
+}
+
+/**
+ * entry_show() - Print an entry of the playlist an address answered with: playlist_entries()'s callback.
+ * @user: the number of the entry, counted on
+ * @item: the entry; only an address is printed, as the library opens no other
+ *
+ * Return: 0, to go on.
+ */
+static int entry_show(void *user, const struct playlist_item *item)
+{
+	if (!text_is_address(item->entry, item->length))
+		return 0;
+	unsigned long *number = user;
+	char title[DMX_INFO_TEXT_SIZE];
+	utf8_from_text(item->title, item->title_length, title, sizeof(title));
+	printf("entry %lu: address=%.*s title=%s\n", (*number)++, (int)item->length, item->entry, title);
+	return 0;
+}
+
+/**
+ * film_open() - Open the film, a file or an http:// or https:// address, and say so when it does not open.
+ * @args:   the template's
+ * @detail: gets the detail of every DMXERR_NETWORK (a DMXNE_* or an HTTP status), from now until DMX_Close()
+ *
+ * The network's tags are given for a file too: it can be an HLS playlist that names addresses.
+ *
+ * Return: the source, NULL when it did not open.
+ */
+static struct DMXSource *film_open(const LONG *args, LONG *detail)
+{
+	const char *name = (const char *)args[ARG_FILE];
+	LONG variant = args[ARG_VARIANT] != 0 ? *(const LONG *)args[ARG_VARIANT] : VARIANT_ANY;
+	struct Hook variant_hook = {.h_Entry = (HOOKFUNC)(APTR)variants_show, .h_Data = (APTR)variant};
+	char *playlist = NULL;
+	LONG error = 0;
+	struct TagItem tags[] = {
+	    {text_is_address(name, strlen(name)) ? DMXA_URL : DMXA_FileName, (ULONG)name},
+	    {DMXA_TrustAll, args[ARG_TRUSTALL] != 0},
+	    {DMXA_VariantHook, (ULONG)&variant_hook},
+	    {args[ARG_PLAYLIST] != 0 ? DMXA_PlaylistText : TAG_IGNORE, (ULONG)&playlist},
+	    {DMXA_ErrorPtr, (ULONG)&error},
+	    {DMXA_DetailPtr, (ULONG)detail},
+	    {TAG_DONE, 0},
+	};
+	struct DMXSource *source = DMX_OpenTagList(tags);
+	if (playlist != NULL)
+	{
+		unsigned long number = 0;
+		playlist_entries(playlist_kind(playlist, strlen(playlist)), playlist, strlen(playlist), entry_show, &number);
+		FreeVec(playlist);
+	}
+	if (source == NULL)
+		printf("open failed: %ld detail=%ld\n", (long)error, (long)*detail);
+	return source;
+}
+
+/**
  * film_run() - Open the film with demuxer.library and show it, or decode its sound or video.
  * @args: the template's
  *
@@ -172,18 +283,20 @@ static int film_run(const LONG *args)
 	if (DemuxerBase == NULL)
 		return RETURN_FAIL;
 	int result = RETURN_FAIL;
-	LONG error = 0;
-	struct DMXSource *source = DMX_OpenTags(DMXA_FileName, (ULONG)args[ARG_FILE], DMXA_ErrorPtr, (ULONG)&error, TAG_DONE);
-	if (source == NULL)
-		printf("open failed: %ld\n", (long)error);
-	else if (args[ARG_AUDIO] != 0)
-		result = stream_decode(source, args, &sound);
-	else if (args[ARG_VIDEO] != 0)
-		result = stream_decode(source, args, &picture);
-	else
-		result = file_show(source, args);
+	LONG detail = 0; /* the library writes it until DMX_Close() */
+	struct DMXSource *source = film_open(args, &detail);
 	if (source != NULL)
+	{
+		if (args[ARG_AUDIO] != 0)
+			result = stream_decode(source, args, &sound);
+		else if (args[ARG_VIDEO] != 0)
+			result = stream_decode(source, args, &picture);
+		else
+			result = file_show(source, args);
+		if (detail != 0)
+			printf("network detail=%ld\n", (long)detail);
 		DMX_Close(source);
+	}
 	library_close(&DemuxerBase);
 	return result;
 }

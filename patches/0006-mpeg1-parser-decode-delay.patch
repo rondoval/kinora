@@ -1,0 +1,25 @@
+Kinora: an MPEG-1 stream decoded one picture late, said by the parser (docs/architecture.md, section 4)
+
+An MPEG-1 stream has no low-delay mode: its decoder holds every picture back by one and says
+so in has_b_frames, which avformat_find_stream_info() learns by decoding. demuxer.library's
+FFmpeg has parsers and no decoders, and the parser told the delay only from MPEG-2's sequence
+extension or once a B-picture came, so an MPEG-1 stream without B-pictures read as not
+delayed. Then compute_pkt_fields() gives a picture the file leaves untimed its own decode
+time, a picture before its presentation time, instead of the next reference picture's decode
+time (AVFMT_FLAG_GENPTS); two pictures share a time and the player drops one. The parser now
+says what the decoder would at an MPEG-1 sequence header; MPEG-2's extension, which follows
+its sequence header, still sets the delay from its low_delay bit.
+
+--- a/libavcodec/mpegvideo_parser.c
++++ b/libavcodec/mpegvideo_parser.c
+@@ -148,6 +148,10 @@
+                 pc->frame_rate = avctx->framerate = ff_mpeg12_frame_rate_tab[frame_rate_index];
+                 bit_rate = (buf[4]<<10) | (buf[5]<<2) | (buf[6]>>6);
+                 avctx->codec_id = AV_CODEC_ID_MPEG1VIDEO;
++                /* Kinora: MPEG-1 has no low-delay mode, so a picture is decoded one late, as the
++                 * decoder says (has_b_frames = !low_delay); a sequence extension after this
++                 * header, MPEG-2's, gives its own low_delay */
++                avctx->has_b_frames = 1;
+             }
+             break;
+         case EXT_START_CODE:

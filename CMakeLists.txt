@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(kinora VERSION 0.2 LANGUAGES C ASM) # ASM: emu68-common's memory functions, in every FFmpeg binary (ffmpeg/)
+project(kinora VERSION 0.3 LANGUAGES C ASM) # ASM: emu68-common's memory functions, in every FFmpeg binary (ffmpeg/)
 # The one version of the repository: every binary reports it. Bump it here only.
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
@@ -32,7 +32,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # VCGrab) and external/rpivid-codec (rpivid.codec).  scripts/docker-build.sh builds them after
 # emu68-common, into a prefix of their own: videocodec.h comes from their package, and what
 # they install goes into Kinora's install tree and archive (below).
-find_package(VideoCodec 0.7 CONFIG REQUIRED)
+find_package(VideoCodec 0.8 CONFIG REQUIRED) # 0.8: the rows' bit depth (VCCodecInfo.BitDepth), the HLS variant's choice
 get_filename_component(KINORA_VIDEO_PREFIX "${VideoCodec_DIR}/../../.." ABSOLUTE)
 set(KINORA_VIDEOCODEC_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/videocodec-library" CACHE PATH
     "videocodec-library's sources, for the licences the package takes from them")
@@ -155,6 +155,8 @@ add_custom_target(package
             "${PACKAGE_STAGE}/Licenses/FreeType-FTL"
     COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dist/fonts/DejaVuSans.license.txt"
             "${PACKAGE_STAGE}/Licenses/DejaVuSans"
+    # libcurl in demuxer.library: its notice goes with every copy
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/external/curl/COPYING" "${PACKAGE_STAGE}/Licenses/curl"
     # the video libraries: videocodec-library's (BSD-3-Clause), VCGrab's Matroska writer's
     # (mkv-writer, BSD-3-Clause), rpivid.codec's (GPL-2.0, a binary of its own) with its notices
     COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_VIDEOCODEC_SOURCE_DIR}/LICENSE" "${PACKAGE_STAGE}/Licenses/videocodec-library"

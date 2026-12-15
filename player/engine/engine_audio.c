@@ -14,9 +14,13 @@
  *
  * After the open and every move the sound starts with the picture: its
  * packets wait until the file's first video packet is read, and those that
- * end before that picture's time are passed over.  A programme stream's move
- * lands between key frames, and its video goes on from the next I-picture,
- * up to a second after the sound.
+ * end before that picture's time are passed over.  A move in a transport or
+ * programme stream lands between key frames, and its video goes on from the
+ * next one, up to a group of pictures after the sound.
+ *
+ * A film's sound can start later than its pictures, stop for a while, or
+ * never come.  The film plays on in silence then, and the sound waits until
+ * the film gets to it (sound_early(), sound_missing()).
  */
 #include <proto/exec.h>
 #include <proto/demuxer.h>
@@ -24,19 +28,25 @@
 
 #include "engine_private.h"
 
-#define MICROSECONDS_PER_SECOND 1000000
 #define PIECE_FRAMES 256u /* sample frames converted on the stack at a time */
-#define SOUND_WAIT_MOST 3000000 /* microseconds of sound read that wait for the first picture at most: a film may lack it */
+#define PICTURE_WAIT_MOST 12000000 /* microseconds of sound read that wait for the first picture at most: after a move a
+                                      transport stream's is at the next key frame, and the film may have no pictures */
+#define SOUND_WAIT_MOST 3000000 /* and of pictures read that wait for sound: the film may have none there */
+#define SOUND_EARLY_MOST 200000 /* microseconds: sound further ahead of the film than this has nothing before it, and waits */
+#define SOUND_LEAD 60000        /* and goes to the output this long before its time: AHI plays what it holds first */
 
 /**
  * audio_open() - Open the decoder for the file's audio stream.
  * @engine: the engine, the file open
  *
- * A stream no decoder takes is left out: the film plays silent.
+ * A stream no decoder takes is left out: the film plays silent, and the
+ * statistics say why.
  */
 void audio_open(struct engine *engine)
 {
 	const struct DMXStream *stream = &engine->audio_stream;
+	engine->audio_loss = AUDIO_KEPT;
+	engine->audio_loss_code = 0;
 	if (engine->audio_index == NO_STREAM)
 		return;
 	struct audio_abilities abilities;
@@ -56,7 +66,10 @@ void audio_open(struct engine *engine)
 	                                           ACA_OutputChannels, engine->audio_surround ? 0 : AUDIO_STEREO_CHANNELS,
 	                                           ACA_BlockAlign, stream->BlockAlign,
 	                                           ACA_BackendName, (ULONG)engine->audio_backend,
+	                                           ACA_ErrorPtr, (ULONG)&engine->audio_loss_code,
 	                                           TAG_DONE);
+	if (engine->audio_decoder == NULL)
+		engine->audio_loss = AUDIO_REFUSED;
 }
 
 /**
@@ -71,6 +84,7 @@ void audio_close(struct engine *engine)
 		AC_CloseSession(engine->audio_decoder);
 	engine->audio_decoder = NULL;
 	engine->pending_held = FALSE;
+	engine->sound_later = FALSE;
 	engine->audio_end_sent = FALSE;
 	engine->audio_done = FALSE;
 }
@@ -78,27 +92,30 @@ void audio_close(struct engine *engine)
 /**
  * audio_drop() - Give the sound up and let the film play without it.
  * @engine: the engine
+ * @loss:   why
+ * @code:   the library's word on it
  *
  * The packets read ahead for it are released, and a clock that waited for
  * the sound starts by itself.
  */
-static void audio_drop(struct engine *engine)
+static void audio_drop(struct engine *engine, enum audio_loss loss, LONG code)
 {
 	audio_close(engine);
-	reader_hold(engine);
-	reader_flush(engine, &engine->audio_queue);
-	reader_let_go(engine);
-	engine_clock_start(engine);
+	engine->audio_loss = loss;
+	engine->audio_loss_code = code;
+	reader_drop(engine, &engine->audio_queue);
+	film_clock_start(engine);
 }
 
 /**
  * output_open() - Open the sound output for the first decoded samples.
  * @engine: the engine
  * @frame:  the samples
+ * @error:  gets the reason of a refusal: a dos.library or ahi.device error code
  *
  * Return: TRUE with the output open, FALSE when ahi.device refused.
  */
-static BOOL output_open(struct engine *engine, const struct ACFrame *frame)
+static BOOL output_open(struct engine *engine, const struct ACFrame *frame, LONG *error)
 {
 	struct audio_setup setup = {
 	    .unit = engine->setup.audio_unit,
@@ -111,12 +128,12 @@ static BOOL output_open(struct engine *engine, const struct ACFrame *frame)
 	    .listener = FindTask(NULL),
 	    .signal = 1UL << engine->audio_signal,
 	};
-	LONG error = 0;
-	engine->audio_out = audio_out_open(&setup, &error);
+	engine->audio_out = audio_out_open(&setup, error);
 	if (engine->audio_out == NULL)
 		return FALSE;
 	audio_out_volume(engine->audio_out, engine->volume);
-	audio_out_run(engine->audio_out, engine->state == ENGINE_PLAYING);
+	/* one that buffers starts its sound once it has (film_clock_start()) */
+	audio_out_run(engine->audio_out, engine->state == ENGINE_PLAYING && !engine->buffering);
 	return TRUE;
 }
 
@@ -170,6 +187,32 @@ static CONST_APTR piece_convert(struct engine *engine, ULONG frames, LONG *piece
 }
 
 /**
+ * sound_early() - Whether the pending samples have to wait, as their time is ahead of the film.
+ * @engine: the engine, samples pending, none of them written yet
+ *
+ * What is written to the output is played at once, and the clock follows the sound: written too early, it would take
+ * the film along, and the pictures up to there would be dropped.  Without pictures nothing is lost, and the sound goes
+ * straight on.
+ *
+ * Return: TRUE while they have to wait.
+ */
+static BOOL sound_early(struct engine *engine)
+{
+	const struct ACFrame *from = &engine->pending_samples;
+	BOOL pictures = engine->video_decoder != NULL && !engine->video_done;
+	BOOL waited = engine->sound_later;
+	engine->sound_later = FALSE;
+	if (!pictures || from->Pts == VC_TIME_UNKNOWN)
+		return FALSE;
+	VCTime before_it = (VCTime)audio_out_queued(engine->audio_out) * MICROSECONDS_PER_SECOND / from->SampleRate;
+	VCTime ahead = from->Pts + engine->audio_delay - before_it - clock_now(&engine->clock);
+	engine->sound_later = ahead > (waited ? SOUND_LEAD : SOUND_EARLY_MOST);
+	if (engine->sound_later && !waited)
+		film_clock_start(engine); /* it may be waiting for this sound */
+	return engine->sound_later;
+}
+
+/**
  * pending_write() - Move the pending samples into the output's ring, as far as it has room.
  * @engine: the engine, samples pending
  *
@@ -178,6 +221,8 @@ static CONST_APTR piece_convert(struct engine *engine, ULONG frames, LONG *piece
 static BOOL pending_write(struct engine *engine)
 {
 	const struct ACFrame *from = &engine->pending_samples;
+	if (engine->pending_written == 0 && sound_early(engine))
+		return FALSE;
 	while (engine->pending_written < from->Samples)
 	{
 		LONG piece[PIECE_FRAMES * AUDIO_SURROUND_CHANNELS];
@@ -200,7 +245,8 @@ static BOOL pending_write(struct engine *engine)
 }
 
 /**
- * sound_before_picture() - Whether the sound's next packet is passed over: it ends before the first picture since the open or the move.
+ * sound_before_picture() - Whether the sound's next packet is passed over: it ends before the first picture since the
+ * open or the move.
  * @engine: the engine
  * @packet: the audio queue's first packet
  * @wait:   gets TRUE when that cannot be told yet: no video packet read, and not too much sound waiting
@@ -215,8 +261,8 @@ static BOOL sound_before_picture(struct engine *engine, const struct DMXPacket *
 	if (!engine->sound_waits)
 		return FALSE;
 	ObtainSemaphore(&engine->queue_lock); /* the reader notes the first video packet's time meanwhile */
-	VCTime picture = engine->reads.video_first;
-	BOOL waited_enough = engine->file_end || queue_duration(&engine->audio_queue) > SOUND_WAIT_MOST;
+	VCTime picture = engine->reads.video.first;
+	BOOL waited_enough = engine->file_end || queue_duration(&engine->audio_queue) > PICTURE_WAIT_MOST;
 	ReleaseSemaphore(&engine->queue_lock);
 	if (picture == VC_TIME_UNKNOWN && !waited_enough)
 	{
@@ -231,37 +277,63 @@ static BOOL sound_before_picture(struct engine *engine, const struct DMXPacket *
 }
 
 /**
+ * sound_missing() - See whether the clock waits for sound the film does not have here.
+ * @engine: the engine, its audio queue empty and the file not at its end
+ *
+ * The streams of a film are mixed in its file, so the sound of a place is read with its pictures.  When no sound came
+ * with SOUND_WAIT_MOST of pictures, there is none, and the film starts in silence.
+ */
+static void sound_missing(struct engine *engine)
+{
+	if (!engine->clock.waiting)
+		return;
+	ObtainSemaphore(&engine->queue_lock);
+	engine->sound_later = queue_duration(&engine->video_queue) > SOUND_WAIT_MOST;
+	ReleaseSemaphore(&engine->queue_lock);
+	if (engine->sound_later)
+		film_clock_start(engine);
+}
+
+/**
+ * audio_end_send() - Tell the decoder, once, that the sound has ended.
+ * @engine: the engine, its audio queue empty and the file at its end
+ *
+ * Return: TRUE when the decoder may have more samples to give, FALSE when it was told before.
+ */
+static BOOL audio_end_send(struct engine *engine)
+{
+	if (engine->audio_end_sent)
+		return FALSE;
+	struct ACPacket end = {.Size = sizeof(end), .Pts = VC_TIME_UNKNOWN}; /* Length 0: the end */
+	engine->audio_end_sent = AC_SendPacket(engine->audio_decoder, &end) != ACERR_AGAIN;
+	return TRUE;
+}
+
+/**
  * audio_feed() - Give the decoder the queue's next packet, or the stream's end.
  * @engine: the engine
  *
- * Return: TRUE when the decoder got something, FALSE when there is nothing to give it now.
+ * Return: TRUE to go on: the decoder got something, or has samples to give first, or a packet was passed over;
+ * FALSE when there is nothing to give it now.
  */
 static BOOL audio_feed(struct engine *engine)
 {
 	BOOL ended;
-	BOOL wait = FALSE;
-	const struct DMXPacket *from = reader_next(engine, &engine->audio_queue, &ended);
-	struct ACPacket packet = {.Size = sizeof(packet), .Pts = VC_TIME_UNKNOWN}; /* Length 0: the end */
-	if (from != NULL && sound_before_picture(engine, from, &wait))
+	const struct DMXPacket *packet = reader_next(engine, &engine->audio_queue, &ended);
+	if (packet == NULL && ended)
+		return audio_end_send(engine);
+	if (packet == NULL)
 	{
-		reader_take(engine, &engine->audio_queue);
-		return TRUE;
-	}
-	if (wait || (from == NULL && (!ended || engine->audio_end_sent)))
+		sound_missing(engine);
 		return FALSE;
-	if (from != NULL)
-	{
-		packet.Data = from->Data;
-		packet.Length = from->Length;
-		packet.Pts = from->Pts;
 	}
-	if (AC_SendPacket(engine->audio_decoder, &packet) == ACERR_AGAIN)
+	BOOL wait;
+	BOOL passed_over = sound_before_picture(engine, packet, &wait);
+	if (wait)
+		return FALSE;
+	struct ACPacket given = {.Size = sizeof(given), .Data = packet->Data, .Length = packet->Length, .Pts = packet->Pts};
+	if (!passed_over && AC_SendPacket(engine->audio_decoder, &given) == ACERR_AGAIN)
 		return TRUE; /* the decoder has frames to give first; the packet stays */
-	if (from == NULL)
-	{
-		engine->audio_end_sent = TRUE;
-		return TRUE;
-	}
 	reader_take(engine, &engine->audio_queue);
 	return TRUE;
 }
@@ -285,11 +357,15 @@ static BOOL frame_take(struct engine *engine)
 	if (error == ACERR_END)
 	{
 		engine->audio_done = TRUE;
+		film_clock_start(engine); /* it may still be waiting for sound: there was none */
 		return FALSE;
 	}
-	if (error != 0 || frame.SampleRate == 0 || (engine->audio_out == NULL && !output_open(engine, &frame)))
+	enum audio_loss loss = error != 0 ? AUDIO_FAILED : frame.SampleRate == 0 ? AUDIO_RATELESS : AUDIO_KEPT;
+	if (loss == AUDIO_KEPT && engine->audio_out == NULL && !output_open(engine, &frame, &error))
+		loss = AUDIO_UNHEARD;
+	if (loss != AUDIO_KEPT)
 	{
-		audio_drop(engine);
+		audio_drop(engine, loss, error);
 		return FALSE;
 	}
 	engine->pending_samples = frame;
@@ -327,6 +403,7 @@ void audio_flush(struct engine *engine)
 	if (engine->audio_out != NULL)
 		audio_out_flush(engine->audio_out);
 	engine->pending_held = FALSE;
+	engine->sound_later = FALSE;
 	engine->audio_end_sent = FALSE;
 	engine->audio_done = FALSE;
 	engine->sound_waits = engine->video_decoder != NULL;

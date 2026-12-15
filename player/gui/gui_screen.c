@@ -24,7 +24,6 @@
  */
 #include <intuition/screens.h>
 #include <libraries/Picasso96.h>
-#include <classes/window.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
@@ -40,11 +39,11 @@
 static UWORD __chip blank_pointer[POINTER_WORDS]; /* the empty pointer: every pixel clear; in Chip RAM, as SetPointer() wants */
 
 /**
- * full_screen_place() - Where on the full screen the picture goes: all of it, or above the strip.
+ * screen_place() - Where on the full screen the picture goes: all of it, or above the strip.
  * @gui:   the front, the full screen open
  * @place: filled in; with the strip up, the picture's rows are rounded down to DISPLAY_EVEN_STEP and the rest are the foot
  */
-void full_screen_place(const struct gui *gui, struct display_place *place)
+static void screen_place(const struct gui *gui, struct display_place *place)
 {
 	*place = (struct display_place){.screen = gui->screen, .width = (LONG)gui->screen_width, .height = (LONG)gui->screen_height};
 	if (gui->strip.window == NULL)
@@ -52,6 +51,20 @@ void full_screen_place(const struct gui *gui, struct display_place *place)
 	ULONG above = gui->screen_height - (ULONG)gui->strip.window->Height;
 	place->height = (LONG)(above / DISPLAY_EVEN_STEP * DISPLAY_EVEN_STEP);
 	place->foot = (LONG)gui->screen_height - place->height;
+}
+
+/**
+ * picture_place() - Where the picture goes at the moment: on the full screen while there is one, else in the window's
+ * box.
+ * @gui:   the front
+ * @place: filled in
+ */
+void picture_place(struct gui *gui, struct display_place *place)
+{
+	if (gui->screen == NULL)
+		picture_box(gui, place);
+	else
+		screen_place(gui, place);
 }
 
 /**
@@ -63,7 +76,7 @@ void full_screen_place(const struct gui *gui, struct display_place *place)
 static LONG place_set(struct gui *gui)
 {
 	struct display_place place;
-	full_screen_place(gui, &place);
+	screen_place(gui, &place);
 	return engine_place(gui->engine, &place);
 }
 
@@ -158,6 +171,19 @@ ULONG full_screen_mode(const struct gui *gui)
 }
 
 /**
+ * full_screen_size() - The size of the full screen's mode.
+ * @gui:    the front, its window open
+ * @width:  gets its pixels
+ * @height: gets its rows
+ */
+void full_screen_size(const struct gui *gui, ULONG *width, ULONG *height)
+{
+	ULONG mode = full_screen_mode(gui);
+	*width = p96GetModeIDAttr(mode, P96IDA_WIDTH);
+	*height = p96GetModeIDAttr(mode, P96IDA_HEIGHT);
+}
+
+/**
  * full_screen_open() - Open a screen in its mode (full_screen_mode()), as many pictures tall as the card's memory allows.
  * @gui: the front
  *
@@ -170,8 +196,7 @@ static BOOL full_screen_open(struct gui *gui)
 {
 	ULONG mode = full_screen_mode(gui);
 	ULONG depth = p96GetModeIDAttr(mode, P96IDA_DEPTH);
-	gui->screen_width = p96GetModeIDAttr(mode, P96IDA_WIDTH);
-	gui->screen_height = p96GetModeIDAttr(mode, P96IDA_HEIGHT);
+	full_screen_size(gui, &gui->screen_width, &gui->screen_height);
 	for (ULONG parts = DISPLAY_PARTS; parts >= 1 && gui->screen == NULL; parts--)
 		gui->screen = p96OpenScreenTags(P96SA_DisplayID, mode,
 		                                P96SA_Width, gui->screen_width,
@@ -229,9 +254,7 @@ void full_screen_toggle(struct gui *gui)
  */
 ULONG full_screen_signals(const struct gui *gui)
 {
-	ULONG signals = 0;
-	if (gui->strip.window_object != NULL)
-		GetAttr(WINDOW_SigMask, gui->strip.window_object, &signals);
+	ULONG signals = window_signals(gui->strip.window_object);
 	if (gui->screen_window != NULL)
 		signals |= 1UL << gui->screen_window->UserPort->mp_SigBit;
 	return signals;

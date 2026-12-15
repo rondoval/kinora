@@ -4,7 +4,7 @@
 #
 #   run.sh host [pytest options]    the code gates and the parsers' host tests; no Amiga
 #   run.sh hw [pytest options]      the libraries, their tools and the player on an Amiga:
-#                                   run.sh hw --server amiga-pi4 [-k name] [--no-install]
+#                                   run.sh hw --server amiga-cm4 [-k name] [--no-install]
 #   run.sh train [pytest options]   the profile-guided build's training round on an Amiga, with a
 #                                   profile-generating build (scripts/pgo-train.py runs it)
 #

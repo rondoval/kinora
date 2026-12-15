@@ -7,8 +7,7 @@
 #include <proto/exec.h>
 
 #include "subtitles_private.h"
-
-#define ENGINE_ERR_FILE (-2) /* as engine.h's: the file did not open or is no font */
+#include "../engine/engine.h"
 
 /**
  * subtitles_open() - Make the subtitles of a film, with no cues and no font, at the normal size and distance.
