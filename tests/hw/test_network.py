@@ -162,30 +162,31 @@ def test_basic_authentication(device, material, netserver):
 
 
 def test_kinora_plays_and_moves_in_a_film_by_url(player, netserver):
-    """OPEN takes an address and answers once the film is open; it plays, and a move lands at the key frame before the
-    time asked for, fetched from there."""
+    """OPEN takes an address and answers once the film is open; it plays, and a move goes on from the time asked for,
+    the film fetched from the key frame before it."""
     player.start()
     player.open(f"{netserver.http}/f/{films.FILM}")
     assert player.playing_at(2000).error == 0
     player.rexx("SEEK 20000")
-    status = player.playing_at(20000 - films.GOP_MS)
+    status = player.playing_at(20000)
     assert status.error == 0 and status.position_ms < 20000 + films.GOP_MS
 
 
 def test_a_paused_film_by_url_moves_and_stands(player, netserver):
-    """A move in a film by URL that stands still: it stands at the key frame before the time asked for, and plays on
-    from there. STATUS says the time asked for until that key frame is shown."""
+    """A move in a film by URL that stands still: it stands at the time asked for, its picture drawn, and plays on
+    from there. The film is fetched from the key frame before the time, and the pictures up to it are passed over."""
     player.start()
     player.open(f"{netserver.http}/f/{films.FILM}")
     player.playing_at(1000)
     player.rexx("PAUSE")
+    paused = player.wait_for(lambda s: s.state == "PAUSED", 5, "paused")
     player.rexx("SEEK 29000")
-    status = player.wait_for(lambda s: 29000 - films.GOP_MS < s.position_ms < 29000, 20, "the key frame shown")
-    assert status.state == "PAUSED"
+    status = player.wait_for(lambda s: s.shown > paused.shown, 20, "the picture of the time shown")
+    assert (status.state, status.position_ms) == ("PAUSED", 29000), status
     time.sleep(1)
-    assert player.status().position_ms == status.position_ms
+    assert player.status().position_ms == 29000
     player.rexx("PLAY")
-    assert player.playing_at(status.position_ms + 2000).error == 0
+    assert player.playing_at(29000 + 2000).error == 0
 
 
 def open_slowly(player, device, netserver) -> str:

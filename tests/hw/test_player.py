@@ -26,6 +26,9 @@ SILENT_START_S = 8          # what a film with silent parts may take to open, st
 HEAVY_S = 40                # a heavy clip's 20 s played to its end, the jumps' stills and the agent's answers with it
 HEAVY_LINES = 3             # lines of its statistics that show what happened on the way
 HEAVY_TRIES = 3
+MOVE_DRAWN_S = 15           # a move's picture, the pictures from a key frame ten seconds before it decoded unshown first
+KEY_STEP_MS = 10000         # what a cursor key moves
+KEY_FRAME_SLACK_MS = 250    # a key frame's time may lie this far past its place in the film: the B-pictures' delay
 
 
 def counted(line: str, pattern: str) -> int:
@@ -184,6 +187,46 @@ def test_seeks(player, material, target):
     status = player.wait_for(lambda s: s.state == "PLAYING" and target <= s.position_ms < target + 3000, 8, "after the seek")
     moved, shown = player.advance(2)
     assert abs(moved - 2000) < 400 and shown >= 40 and status.error == 0
+
+
+@pytest.mark.parametrize("name, target", [(films.FILM, 5300), (films.GROUPS, 17300), ("e.vob", 2700),
+                                          ("xvid.mkv", 3700), ("d.avi", 2900)])
+def test_a_move_goes_to_the_time_asked_for(player, material, name, target):
+    """A move goes to the time asked for, not to the key frame before it: paused, the film stands there, its picture
+    drawn; played, it goes on from there.  The decoder starts at the key frame, and the pictures up to the time are
+    passed over, the sound with them.  The transport stream's key frames are ten seconds apart.  The 68k leaves the
+    B-pictures out until half a second before the time (Xvid in Matroska and in AVI, whose packets carry their times in
+    the order they are decoded in): a picture of the time left out would put the film after it."""
+    player.start(material.ram(name))
+    player.playing_at(1000)
+    player.rexx("PAUSE")
+    paused = player.wait_for(lambda s: s.state == "PAUSED", 5, "paused")
+    assert player.rexx(f"SEEK {target}") == "0"
+    landed = player.wait_for(lambda s: s.shown > paused.shown, MOVE_DRAWN_S, "the picture of the time asked for")
+    time.sleep(1)
+    still = player.status()
+    assert (landed.position_ms, still.position_ms, still.state) == (target, target, "PAUSED"), f"landed at {landed}"
+    player.rexx("PLAY")
+    playing = player.wait_for(lambda s: s.state == "PLAYING" and s.position_ms != target, 8, "played on")
+    assert target < playing.position_ms < target + 2000 and playing.error == 0, f"played on from {playing}"
+
+
+def test_the_cursor_keys_step_to_key_frames(player, device, material):
+    """The cursor keys move ten seconds, to the key frame at or before the time: its picture comes back at once, where a
+    move to the time itself would decode the pictures from that key frame first, which the 68k takes seconds for when
+    the key frames are far apart.  The click that pauses the film makes its window the one the keys go to."""
+    player.start(material.ram(films.FILM))
+    player.playing_at(3200)
+    screen.click(device, *picture_point(device))
+    paused = player.wait_for(lambda s: s.state == "PAUSED", 5, "paused by the click")
+    stood = paused
+    for key, step in (("right", KEY_STEP_MS), ("left", -KEY_STEP_MS)):
+        device.ami.input_key(key)
+        landed = player.wait_for(lambda s, before=stood.shown: s.shown > before, 10, f"the key frame after {key}")
+        asked = stood.position_ms + step
+        assert asked - films.GOP_MS < landed.position_ms <= asked, f"{key} from {stood.position_ms} ms: {landed}"
+        assert landed.position_ms % films.GOP_MS < KEY_FRAME_SLACK_MS and landed.state == "PAUSED", f"{key}: {landed}"
+        stood = landed
 
 
 def test_many_moves_do_not_stop_the_reading(player, material):

@@ -49,11 +49,15 @@ union engine_arguments
 	{
 		CONST_STRPTR name;                 /* the file */
 		const struct display_place *place; /* the box for its pictures */
-		VCTime from;                       /* where it starts: at the key frame at or before this time */
+		VCTime from;                       /* where it starts */
 		BOOL keep_playlist;                /* keep a playlist the address answers with for the front */
 	} open; /* COMMAND_OPEN */
 	BOOL play;                         /* COMMAND_PLAY: run, else stand still */
-	VCTime seek_time;                  /* COMMAND_SEEK: where to */
+	struct
+	{
+		VCTime time; /* where to */
+		BOOL exact;  /* to the time itself, not to the key frame at or before it */
+	} seek; /* COMMAND_SEEK */
 	ULONG volume;                      /* COMMAND_VOLUME: 0 to AUDIO_VOLUME_FULL */
 	const struct display_place *place; /* COMMAND_PLACE: the new box, NULL for none */
 	struct engine_status *status;      /* COMMAND_STATUS: filled in */

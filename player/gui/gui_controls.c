@@ -261,7 +261,7 @@ static void seek_to_level(struct gui *gui, ULONG level)
 	struct engine_status status;
 	engine_status(gui->engine, &status);
 	if (status.duration != VC_TIME_UNKNOWN)
-		engine_seek(gui->engine, status.duration * (VCTime)level / SEEK_STEPS);
+		engine_seek(gui->engine, status.duration * (VCTime)level / SEEK_STEPS, TRUE);
 }
 
 /**

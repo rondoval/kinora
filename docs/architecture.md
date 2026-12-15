@@ -833,27 +833,50 @@ Compressed packets are queued, decoded pictures are not.
 
 ### 6.4 Moving in the film
 
-A move flushes both decoders and the sound, goes to the key frame at or before the time asked
-for, and goes on from there: the first picture after the move is shown at once and sets the
-clock, which then waits for the sound, which starts at the same key frame. Nothing is passed
-over, so the picture is back at once however long the stream's groups of pictures are (ten
-seconds in one film tried); the price is landing that much early. Stepping by key frames
-(cursor keys) and moving to a time (the slider) are the same operation. The sound AHI still
+A move flushes both decoders and the sound. The reader starts at the key frame at or before the
+time asked for, as the decoder needs one, and the clock is set to the time and stands. A move
+goes one of two ways (`engine_seek()`'s `exact`):
+
+- **To the time:** the slider, Jump to time, the chapters, `SEEK`, going on where a film was
+  left, and the restarts that settings make (a sound unit or track, a look, the subtitles'
+  size). The pictures from the key frame up to the time are decoded and passed over unshown,
+  and the first one whose time reaches past it (its time and one picture's length) is shown
+  when it comes, the clock still at the time asked for. A film paused between two key frames
+  stays where it stands when a setting starts it again; landing on the key frame took it back
+  to the one before.
+- **To the key frame:** the cursor keys' ten-second steps (user, 2026-12-15). Its picture is
+  shown at once and moves the clock to its time: a step is for looking around, and does not
+  wait for the pictures between.
+
+The price of a move to the time is the decoding from the key frame: up to a whole group of
+pictures before the picture comes back. While the move passes them over, the decoder leaves the
+B-pictures out (`VCA_Skip`, as the skip ladder does, 6.3), which no other picture is decoded
+from, and decodes every picture again from half a second before the time (`MOVE_WHOLE_BEFORE`):
+enough for the B-pictures of a film whose packets carry their times in decoding order (AVI) up
+to the picture of the time. A hardware decoder ignores the request. Measured on the CM4, from
+`SEEK` to the picture with the film standing still, a time just past a key frame against one
+just before the next: 720p H.264 on the VideoCore 0.33 against 0.46 s with two-second groups,
+360p 0.30 against 1.0 s with ten-second ones; 720x400 Xvid on the 68k 0.20 against 0.44 s with
+two-second groups, 0.55 s while the B-pictures were still decoded.
+Passed-over pictures do not count as dropped, and the skip ladder's counts start again with the
+first picture shown. A move past the last picture of the stream ends the decoder with nothing
+shown; the engine then moves again to the last picture it passed over. The sound AHI still
 holds at a move no longer tells the clock its time.
 
 After the open and every move the sound starts with the picture: its packets wait until the
-first video packet is read, and those that end before that picture's time are passed over (12 s
-of sound read without a picture lets it go on, for a film whose video does not come; a group of
-pictures is seldom longer). In AVI,
-MP4 and Matroska the two start at the same key frame anyway; the video of a transport or
-programme stream has its sound up to a second behind the pictures in the file, and the first
-sound read after a move is from before the key frame: without the wait the first picture would
-stand still while the sound caught the clock up.
+first video packet is read, and those that end before the picture's time are passed over: the
+time asked for, or the first video packet's when that is later (12 s of sound read without a
+picture lets it go on, for a film whose video does not come; a group of pictures is seldom
+longer). After a move the decoded sound then waits until the first picture is shown, by the same
+limit: played meanwhile it would run the clock ahead of a picture that stands still. In AVI, MP4
+and Matroska the two streams lie side by side in the file; the video of a transport or programme
+stream has its sound up to a second behind the pictures, so the first sound read after a move is
+from before the key frame. A file is read only a second ahead of each stream (`AHEAD_FILE`), so
+the sound held back during a move stays small.
 
-A move to the exact time would decode without showing up to the time, the sound held back
-meanwhile. The other way, the clock set to the time asked for while the sound restarts at the
-key frame, runs the video ahead through the pictures between, dropping them, and then shows
-nothing for seconds until the clock catches up.
+The other way to the time, the clock set to it while the sound restarts at the key frame, runs
+the video ahead through the pictures between, dropping them, and then shows nothing for seconds
+until the clock catches up.
 
 ### 6.5 Pause, end, errors
 
@@ -1196,7 +1219,7 @@ container names one.
   the event loop's next pass. The open film taken out of the list plays on; the playlist then
   keeps its place, so the film there is the next and the one before it the previous.
 - **Keys** follow Media Player Classic where the Amiga keyboard allows: space, cursor left and
-  right (ten seconds), PgUp and PgDn (previous and next film), A and S (next audio and
+  right (ten seconds, to the key frame at or before), PgUp and PgDn (previous and next film), A and S (next audio and
   subtitle track), F (full screen), J (jump to time), I (statistics), Esc.
 - **Full screen** is a borderless window on the player's own screen. A moving pointer brings
   the strip of controls up along the screen's foot for three seconds (7.1); the pointer shows

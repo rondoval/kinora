@@ -378,7 +378,7 @@ static void range_used(struct gui *gui, ULONG id)
 		break;
 	case MENU_CHAPTER:
 		if (number < gui->chapter_count)
-			engine_seek(gui->engine, gui->chapters[number].start);
+			engine_seek(gui->engine, gui->chapters[number].start, TRUE);
 		break;
 	case MENU_ASPECT:
 		if (number < ARRAY_COUNT(aspects))

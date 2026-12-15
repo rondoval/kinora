@@ -13,16 +13,19 @@
 #define KEY_STEP (10 * (VCTime)MICROSECONDS_PER_SECOND) /* the cursor keys move by this much */
 
 /**
- * seek_by() - Move in the film by a time.
+ * seek_by() - Move in the film by a time, to the key frame at or before it.
  * @gui:  the front
  * @step: microseconds, negative for back
+ *
+ * A step lands on a key frame, whose picture comes back at once: a move to the time itself would first decode the
+ * pictures from that key frame, which the 68k takes seconds for in a film whose key frames are far apart.
  */
 static void seek_by(struct gui *gui, VCTime step)
 {
 	struct engine_status status;
 	engine_status(gui->engine, &status);
 	VCTime target = status.position + step;
-	engine_seek(gui->engine, target < 0 ? 0 : target);
+	engine_seek(gui->engine, target < 0 ? 0 : target, FALSE);
 }
 
 /**

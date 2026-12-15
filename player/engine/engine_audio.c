@@ -187,12 +187,32 @@ static CONST_APTR piece_convert(struct engine *engine, ULONG frames, LONG *piece
 }
 
 /**
+ * picture_awaited() - Whether the sound waits for the first picture after a move: the decoder is still on its way from
+ * the key frame to the time asked for, passing pictures over (film_seek()).
+ * @engine: the engine, a decoder for the pictures
+ *
+ * Sound played meanwhile would run ahead of a picture that stands still.  A film whose pictures do not come is let go
+ * on, as in sound_before_picture().
+ *
+ * Return: TRUE while it waits.
+ */
+static BOOL picture_awaited(struct engine *engine)
+{
+	if (engine->first_shown || engine->move_target == VC_TIME_UNKNOWN)
+		return FALSE;
+	ObtainSemaphore(&engine->queue_lock);
+	BOOL waited_enough = engine->file_end || queue_duration(&engine->audio_queue) > PICTURE_WAIT_MOST;
+	ReleaseSemaphore(&engine->queue_lock);
+	return !waited_enough;
+}
+
+/**
  * sound_early() - Whether the pending samples have to wait, as their time is ahead of the film.
  * @engine: the engine, samples pending, none of them written yet
  *
  * What is written to the output is played at once, and the clock follows the sound: written too early, it would take
  * the film along, and the pictures up to there would be dropped.  Without pictures nothing is lost, and the sound goes
- * straight on.
+ * straight on.  After a move the sound waits for the first picture, too (picture_awaited()).
  *
  * Return: TRUE while they have to wait.
  */
@@ -206,7 +226,7 @@ static BOOL sound_early(struct engine *engine)
 		return FALSE;
 	VCTime before_it = (VCTime)audio_out_queued(engine->audio_out) * MICROSECONDS_PER_SECOND / from->SampleRate;
 	VCTime ahead = from->Pts + engine->audio_delay - before_it - clock_now(&engine->clock);
-	engine->sound_later = ahead > (waited ? SOUND_LEAD : SOUND_EARLY_MOST);
+	engine->sound_later = picture_awaited(engine) || ahead > (waited ? SOUND_LEAD : SOUND_EARLY_MOST);
 	if (engine->sound_later && !waited)
 		film_clock_start(engine); /* it may be waiting for this sound */
 	return engine->sound_later;
@@ -245,6 +265,22 @@ static BOOL pending_write(struct engine *engine)
 }
 
 /**
+ * picture_first() - The time of the first picture after the open or a move, which the sound starts with.
+ * @engine: the engine
+ * @read:   the time of the first video packet read since, VC_TIME_UNKNOWN for none
+ *
+ * After a move it is the time asked for, as the pictures from the key frame up to it are passed over; unless the move
+ * landed later (film_seek()).
+ *
+ * Return: the time, VC_TIME_UNKNOWN for none known.
+ */
+static VCTime picture_first(const struct engine *engine, VCTime read)
+{
+	VCTime target = engine->move_target;
+	return target != VC_TIME_UNKNOWN && (read == VC_TIME_UNKNOWN || read < target) ? target : read;
+}
+
+/**
  * sound_before_picture() - Whether the sound's next packet is passed over: it ends before the first picture since the
  * open or the move.
  * @engine: the engine
@@ -269,6 +305,7 @@ static BOOL sound_before_picture(struct engine *engine, const struct DMXPacket *
 		*wait = TRUE;
 		return FALSE;
 	}
+	picture = picture_first(engine, picture);
 	VCTime end = packet->Pts + (packet->Duration != VC_TIME_UNKNOWN ? packet->Duration : 0);
 	if (picture != VC_TIME_UNKNOWN && packet->Pts != VC_TIME_UNKNOWN && end <= picture)
 		return TRUE;

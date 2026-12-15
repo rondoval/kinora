@@ -2,11 +2,20 @@
 """Kinora's settings: the settings window, and the file they are kept in."""
 import time
 
+import pytest
+
 from kinoratest import material as films
 from kinoratest.player import PREFS_KEPT
 from kinoratest.windows import window_part, windows
 
 CONTROLS = (0.88, 0.11)      # the part of the window where the row of controls is, as window_part() takes it
+# changes the settings window makes, as ARexx makes them through the same calls, and whether each draws a film that
+# stands still again: the sound's unit, the subtitles' look, and Cancel putting back the look changed in the window
+STILL_CHANGES = (("UNIT {unit} SHARED", True), ("UNIT {unit}", True), ("SUBTITLESIZE 150", True),
+                 ("SUBTITLEDISTANCE 20", True), ("SETTINGS", False), ("SUBTITLESIZE 120", True),
+                 ("SETTINGS CANCEL", True))
+PAUSED_AT_MS = 1200          # where a film is paused for them: between two of every test film's key frames, and the agent may
+                             # answer seconds late before e.vob, four seconds long, ends
 
 
 def test_settings_are_kept(player, device, material):
@@ -50,3 +59,31 @@ def test_the_settings_window_puts_back_on_cancel_and_saves_at_once(player, devic
     player.rexx("SUBTITLESIZE 120")
     assert player.rexx("SETTINGS SAVE") == "0"
     assert "subtitlesize=120" in device.download_text(PREFS_KEPT), "Save did not write the settings"
+
+
+@pytest.mark.parametrize("name", ["e.vob", films.GROUPS, films.FILM])
+@pytest.mark.parametrize("how", ["STOP", "PAUSE"])
+def test_settings_leave_a_film_standing_still_where_it_stands(player, device, material, name, how):
+    """A film stopped stands at its start, one paused where it was paused, and the settings that draw it again leave it
+    there: each such change starts the film again from where it is.  In a programme stream (.vob, .mpg) that once
+    landed on the next group of pictures, so every change moved the film on; and a film paused between two key frames
+    went back to the one before.  A transport stream and an indexed film are checked beside it."""
+    kept = dict(line.split("=", 1) for line in device.download_text(PREFS_KEPT).splitlines() if "=" in line)
+    unit = kept.get("unit", "0")
+    player.start(material.ram(name))
+    player.playing_at(1500 if how == "STOP" else PAUSED_AT_MS)
+    player.rexx(how)
+    player.wait_for(lambda s: s.state == "PAUSED", 5, how)
+    time.sleep(2)                                   # the first picture shown says where a stopped film stands
+    stopped = player.status()
+    standing = stopped.position_ms < 1000 if how == "STOP" else stopped.position_ms >= PAUSED_AT_MS
+    assert standing and stopped.error == 0, f"{how}: at {stopped}"
+    for change, draws in STILL_CHANGES:
+        command = change.format(unit=unit)
+        drawn = player.status().shown
+        player.rexx(command)
+        if draws:
+            player.wait_for(lambda s: s.shown > drawn, 8, f"{command}: the film drawn again")
+        now = player.status()
+        assert now.state == "PAUSED" and now.position_ms == stopped.position_ms and now.error == 0, \
+            f"{command}: {now}, standing at {stopped.position_ms} ms"

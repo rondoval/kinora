@@ -116,7 +116,7 @@ icons dropped on the window join the list. Taken out, the film playing plays on.
 |---|---|
 | Space, or a click on the picture in the window | play, pause |
 | A double click on the picture | full screen and back |
-| Cursor left, right | ten seconds back, on |
+| Cursor left, right | about ten seconds back, on: to the key frame there, so the picture comes back at once |
 | F | full screen and back; Esc leaves it |
 | A, S | the next audio track, the next subtitle track |
 | PgUp, PgDn | the playlist's film before, the next one |

@@ -85,8 +85,7 @@ void engine_end(struct engine *engine)
  * @engine: the engine
  * @name:   the film: a file, or an http:// or https:// address
  * @place:  the box for its pictures; NULL or one without a window plays the sound only
- * @from:   the time it starts at, or rather at the key frame before; 0, or a film that cannot be moved in, starts at
- *          its beginning
+ * @from:   the time it starts at; 0, or a film that cannot be moved in, starts at its beginning
  * @keep_playlist: what happens when the address answers with a playlist.  TRUE: the open fails with
  *                 ENGINE_ERR_PLAYLIST, and engine_playlist() gives the playlist.  FALSE: the first entry that opens
  *                 is the film
@@ -129,15 +128,17 @@ void engine_play(struct engine *engine, BOOL play)
 }
 
 /**
- * engine_seek() - Move to the key frame at or before a time.
+ * engine_seek() - Move to a time, or to the key frame at or before it.
  * @engine: the engine
  * @time:   the film's time
+ * @exact:  TRUE: to the time itself, the pictures from the key frame before it decoded unshown first.  FALSE: to the
+ *          key frame, whose picture comes back at once (the cursor keys' steps)
  *
  * Return: 0 or ENGINE_ERR_SEEK.
  */
-LONG engine_seek(struct engine *engine, VCTime time)
+LONG engine_seek(struct engine *engine, VCTime time, BOOL exact)
 {
-	struct engine_message message = {.command = COMMAND_SEEK, .with.seek_time = time};
+	struct engine_message message = {.command = COMMAND_SEEK, .with.seek = {.time = time, .exact = exact}};
 	return command_send(engine, &message);
 }
 

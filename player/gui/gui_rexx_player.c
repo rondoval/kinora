@@ -99,7 +99,7 @@ static void run_stop(struct gui *gui, const char *argument, char *result)
  */
 static void run_seek(struct gui *gui, const char *argument, char *result)
 {
-	sprintf(result, "%ld", (long)engine_seek(gui->engine, (VCTime)strtol(argument, NULL, 10) * MICROSECONDS_PER_MILLISECOND));
+	sprintf(result, "%ld", (long)engine_seek(gui->engine, (VCTime)strtol(argument, NULL, 10) * MICROSECONDS_PER_MILLISECOND, TRUE));
 }
 
 /**

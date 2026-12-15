@@ -74,7 +74,7 @@ static LONG handle_play(struct engine *engine, struct engine_message *message)
  */
 static LONG handle_seek(struct engine *engine, struct engine_message *message)
 {
-	return film_seek(engine, message->with.seek_time);
+	return film_seek(engine, message->with.seek.time, message->with.seek.exact);
 }
 
 /**

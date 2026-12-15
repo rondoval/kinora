@@ -68,7 +68,7 @@ void film_place_remember(struct gui *gui)
  * film_play_from() - Open one of the playlist's films, to play from its start or from a place.
  * @gui:   the front
  * @index: the film; one past the playlist's end does nothing
- * @from:  where it starts (at the key frame at or before); 0 for its start
+ * @from:  where it starts; 0 for its start
  *
  * The engine opens it while the front goes on; film_advance() sees what came of it, a failure to start included.
  */
@@ -236,7 +236,7 @@ void film_stop(struct gui *gui)
 		return;
 	}
 	engine_play(gui->engine, FALSE);
-	engine_seek(gui->engine, 0);
+	engine_seek(gui->engine, 0, TRUE);
 }
 
 /**
@@ -253,7 +253,7 @@ void play_toggle(struct gui *gui)
 		return;
 	}
 	if (status.state == ENGINE_ENDED)
-		engine_seek(gui->engine, 0);
+		engine_seek(gui->engine, 0, TRUE);
 	engine_play(gui->engine, status.state != ENGINE_PLAYING);
 }
 

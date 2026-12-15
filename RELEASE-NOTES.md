@@ -28,9 +28,16 @@
   you ask, with the picture at once. Many start their own count at hours: Kinora showed those,
   went to the film's beginning at every move, and let the old picture stand for a second or
   more after it.
-- **A move in a `.ts`, `.vob` or `.mpg` file** lands just before the place you ask for, as in
-  other films, and one to the beginning shows the first picture. It used to land a little
-  late, and lost the film's first moments.
+- **A move goes to the time you ask for,** in every film, not to the key frame before it: the
+  slider, Jump to time, the chapters, ARexx `SEEK` and going on where a film was left. Kinora
+  decodes the pictures between without showing them, leaving out the B-pictures where the 68k
+  decodes, so in a film whose key frames are far apart the picture takes a moment longer to come
+  back. The cursor keys still step to a key frame, and their picture comes back at once. A move
+  in a `.ts`, `.vob` or `.mpg` file used to land a little late and lost the film's first
+  moments; one to the beginning now shows the first picture.
+- **A paused film stays where it stands** when a setting changes that shows it again (the sound
+  unit or track, the subtitles' size or place, the settings window). It went back to the key
+  frame before, and a stopped `.vob` or `.mpg` film moved on to the next.
 - **A film whose sound starts late, or stops for a while,** plays every picture; Kinora skipped
   ahead to where the sound went on. One whose sound track is empty no longer stands at its
   first picture.

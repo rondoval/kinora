@@ -138,7 +138,7 @@ LONG engine_open(struct engine *engine, CONST_STRPTR name, const struct display_
                  BOOL keep_playlist);
 void engine_close(struct engine *engine);
 void engine_play(struct engine *engine, BOOL play);
-LONG engine_seek(struct engine *engine, VCTime time);
+LONG engine_seek(struct engine *engine, VCTime time, BOOL exact);
 
 void engine_status(struct engine *engine, struct engine_status *status);
 void engine_failure(struct engine *engine, char *text, ULONG room);

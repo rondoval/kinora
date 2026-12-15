@@ -9,7 +9,8 @@
  *
  * When the decoder is too slow for the film, the skip ladder (skip.h) decides
  * what it leaves out and when the engine jumps ahead to a key frame; this file
- * does what it asks for.
+ * does what it asks for.  A move to a time leaves the B-pictures out, too,
+ * while it passes the pictures before the time over (decoding_wanted()).
  */
 #include <string.h>
 #include <proto/exec.h>
@@ -20,6 +21,9 @@
 
 #define INPUT_PACKETS 8u  /* the decoder's input packets asked for: fewer than FREE_PACKETS */
 #define ITEMS_A_PASS 64u  /* VC_Poll() items taken in one pass, so a busy decoder cannot keep the engine from its commands */
+/* A move to a time decodes every picture from this long before it: enough for the B-pictures of a film whose packets
+   carry their times in the order they are decoded in (AVI), up to the picture of the time */
+#define MOVE_WHOLE_BEFORE (MICROSECONDS_PER_SECOND / 2)
 
 _Static_assert(SKIP_DECODE_ALL == VCSK_None && SKIP_DECODE_REFERENCE == VCSK_NonReference &&
                    SKIP_DECODE_KEYS == VCSK_NonKey,
@@ -210,6 +214,7 @@ static void event_take(struct engine *engine, const struct VCEvent *event)
 	else if (event->Event == VCEV_EndOfStream)
 	{
 		engine->video_done = TRUE;
+		pictures_ended(engine);
 	}
 	else if (event->Event == VCEV_Error)
 	{
@@ -259,6 +264,60 @@ static void end_send(struct engine *engine)
 }
 
 /**
+ * decoding_wanted() - The level of decoding the decoder is to be at now (skip.h).
+ * @engine: the engine, its decoder open
+ *
+ * The skip ladder's, but while a move to a time passes the pictures before it
+ * over.  No one sees those, so the B-pictures among them are left out, as no
+ * other picture is decoded from them; from MOVE_WHOLE_BEFORE before the time
+ * every picture is decoded again, whatever the ladder leaves out, so that the
+ * picture of the time itself is there to be shown.
+ *
+ * Return: the level.
+ */
+static enum skip_decode decoding_wanted(const struct engine *engine)
+{
+	if (engine->move_target == VC_TIME_UNKNOWN || engine->first_shown)
+		return skip_decoding(&engine->skip);
+	return engine->move_skipping ? SKIP_DECODE_REFERENCE : SKIP_DECODE_ALL;
+}
+
+/**
+ * decoding_apply() - Tell the decoder the level of decoding wanted, when it changed.
+ * @engine: the engine, its decoder open
+ *
+ * The decoder reads it as it decodes each picture, so a change reaches the
+ * packets it holds, too.
+ */
+static void decoding_apply(struct engine *engine)
+{
+	enum skip_decode level = decoding_wanted(engine);
+	if (level != engine->skip_applied)
+	{
+		VC_SetAttrsTags(engine->video_decoder, VCA_Skip, (ULONG)level, TAG_DONE);
+		engine->skip_applied = level;
+	}
+}
+
+/**
+ * move_follow() - Before a packet goes to the decoder: whether a move to a time still leaves its B-pictures out.
+ * @engine: the engine, its decoder open
+ * @from:   the packet
+ *
+ * The B-pictures stop being left out at the first packet within
+ * MOVE_WHOLE_BEFORE of the time, or without a time, and are not left out
+ * again until the next move.
+ */
+static void move_follow(struct engine *engine, const struct DMXPacket *from)
+{
+	if (!engine->move_skipping)
+		return;
+	if (from->Pts == VC_TIME_UNKNOWN || from->Pts >= engine->move_target - MOVE_WHOLE_BEFORE)
+		engine->move_skipping = FALSE;
+	decoding_apply(engine);
+}
+
+/**
  * piece_send() - Send the next piece of the queue's first packet to the decoder.
  * @engine: the engine, an empty input packet in hand
  * @from:   the queue's first packet
@@ -273,7 +332,10 @@ static void piece_send(struct engine *engine, const struct DMXPacket *from)
 	ULONG piece = left < packet->Capacity ? left : packet->Capacity;
 
 	if (engine->head_sent_bytes == 0)
+	{
 		skip_picture_sent(&engine->skip, (from->Flags & DMXPF_KeyFrame) != 0, from->Pts);
+		move_follow(engine, from);
+	}
 	memcpy(packet->Data, (const UBYTE *)from->Data + engine->head_sent_bytes, piece);
 	packet->Length = piece;
 	packet->Pts = from->Pts;
@@ -386,12 +448,7 @@ static void skip_follow(struct engine *engine)
 		skip_tick(&engine->skip, clock_wall());
 	else
 		video_calm(engine);
-	enum skip_decode level = skip_decoding(&engine->skip);
-	if (level != engine->skip_applied)
-	{
-		VC_SetAttrsTags(engine->video_decoder, VCA_Skip, (ULONG)level, TAG_DONE);
-		engine->skip_applied = level;
-	}
+	decoding_apply(engine);
 	if (skip_jump_take(&engine->skip))
 		video_jump(engine);
 }

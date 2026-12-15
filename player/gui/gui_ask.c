@@ -233,7 +233,7 @@ void jump_ask(struct gui *gui)
 	static const struct line_question question = {"Jump to time (minutes:seconds)", "Jump", "0:00", FILM_TIME_SIZE, 0};
 	char typed[FILM_TIME_SIZE];
 	if (line_ask(gui, &question, typed))
-		engine_seek(gui->engine, film_time_typed(typed));
+		engine_seek(gui->engine, film_time_typed(typed), TRUE);
 }
 
 /**

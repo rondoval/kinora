@@ -227,6 +227,13 @@ struct engine
 	VCTime video_step;                           /* the shortest time from one picture to the next: by the frame rate, or
 	                                                less when pictures came closer; 0 while unknown */
 	BOOL first_shown;                            /* a picture was shown since the file was opened or moved in */
+	VCTime move_target;                          /* the time the last move to a time asked for, VC_TIME_UNKNOWN for none
+	                                                since the open or a move to a key frame: the first picture after it
+	                                                is the one of that time, and the sound starts there (film_seek()) */
+	BOOL move_skipping;                          /* the decoder leaves the B-pictures out while that move passes the
+	                                                pictures before its time over (decoding_wanted()) */
+	VCTime move_passed;                          /* the time of the last picture passed over since the move, as it came
+	                                                before move_target; VC_TIME_UNKNOWN for none */
 	BOOL catching_up;                            /* no picture came in time yet since a move: late ones are not counted as
 	                                                dropped */
 	ULONG frames_shown;                          /* pictures shown */
@@ -333,7 +340,7 @@ BOOL film_by_url(const struct engine *engine);
 LONG film_load(struct engine *engine, CONST_STRPTR name, VCTime from, BOOL keep_playlist);
 void film_unload(struct engine *engine);
 void film_run(struct engine *engine, BOOL run);
-LONG film_seek(struct engine *engine, VCTime time);
+LONG film_seek(struct engine *engine, VCTime time, BOOL exact);
 void film_reseek(struct engine *engine);
 void film_clock_start(struct engine *engine);
 void film_clock_stop(struct engine *engine);
@@ -391,6 +398,7 @@ void pictures_moved(struct engine *engine);
 void pictures_release(struct engine *engine);
 void pictures_add(struct engine *engine, struct VCFrame *frame);
 void pictures_show(struct engine *engine);
+void pictures_ended(struct engine *engine);
 
 /* engine_audio.c */
 void audio_open(struct engine *engine);

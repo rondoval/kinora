@@ -8,6 +8,9 @@
  *
  * A picture that comes too late is dropped, as showing it would cost time that the pictures after
  * it need.  Whether that is the decoder's fault is what the skip ladder (skip.h) is told.
+ *
+ * After a move the decoder starts at a key frame before the time asked for, and the pictures up to
+ * that time are passed over unshown (film_seek()).
  */
 #include <proto/exec.h>
 #include <proto/videocodec.h>
@@ -32,6 +35,7 @@ void pictures_reset(struct engine *engine)
 	engine->video_time_last = VC_TIME_UNKNOWN;
 	engine->first_shown = FALSE;
 	engine->catching_up = FALSE;
+	engine->move_passed = VC_TIME_UNKNOWN;
 	engine->frames_shown = 0;
 	engine->frames_dropped = 0;
 	engine->frames_decoded_late = 0;
@@ -61,6 +65,7 @@ void pictures_moved(struct engine *engine)
 	pictures_release(engine);
 	engine->first_shown = FALSE;
 	engine->catching_up = TRUE;
+	engine->move_passed = VC_TIME_UNKNOWN;
 	engine->video_time_last = VC_TIME_UNKNOWN;
 }
 
@@ -170,12 +175,55 @@ static void frame_count(struct engine *engine, BOOL shown, BOOL decoded_late)
 }
 
 /**
+ * before_move_time() - Whether a picture waiting after a move comes before the time the move asked for, and is passed
+ * over unshown.
+ * @engine: the engine, no picture shown since the move
+ * @frame:  the picture
+ *
+ * The picture shown first is the last one at or before that time: the one
+ * that would stand there had the film played to it.  The decoder gives the
+ * pictures one at a time, and holds as few as two frames on a full screen,
+ * so the next is not waited for: it comes a picture's step later
+ * (engine->video_step).  With no step known, the pictures are passed over up
+ * to the time itself.
+ *
+ * Return: TRUE to pass it over.
+ */
+static BOOL before_move_time(const struct engine *engine, const struct VCFrame *frame)
+{
+	if (engine->move_target == VC_TIME_UNKNOWN || frame->Pts == VC_TIME_UNKNOWN)
+		return FALSE;
+	VCTime step = engine->video_step != 0 ? engine->video_step : 1;
+	return frame->Pts + step <= engine->move_target;
+}
+
+/**
+ * ready_pass_over() - Give the first waiting picture back to the decoder unshown: it comes before the time a move asked
+ * for.
+ * @engine: the engine, a picture waiting
+ *
+ * It is not counted as dropped: the film did not play through its time.
+ */
+static void ready_pass_over(struct engine *engine)
+{
+	struct VCFrame *frame = engine->ready_frames[engine->ready_head];
+	engine->ready_head = (engine->ready_head + 1) % READY_FRAMES;
+	engine->ready_count--;
+	engine->move_passed = frame->Pts;
+	VC_ReleaseFrame(engine->video_decoder, frame);
+}
+
+/**
  * ready_take() - Take the first waiting picture: show it, or give it back to the decoder unshown.
  * @engine: the engine, a picture waiting
  * @show:   show it; else it is dropped as too late
  *
- * The first picture after the file was opened or moved in says where the
- * film goes on from, and starts the clock where no sound does.
+ * The first picture after the file was opened says where the film goes on
+ * from, and starts the clock where no sound does.  The first after a move
+ * leaves the clock at the time asked for, unless the move landed after it.
+ * The skip ladder's counts start again with it: while the move passed
+ * pictures over, the decoder decoded what the move asked for, not what the
+ * ladder did (decoding_wanted()).
  */
 static void ready_take(struct engine *engine, BOOL show)
 {
@@ -200,9 +248,13 @@ static void ready_take(struct engine *engine, BOOL show)
 	if (!engine->first_shown)
 	{
 		engine->first_shown = TRUE;
-		if (time != VC_TIME_UNKNOWN)
-			clock_place(&engine->clock, time); /* a move lands on a key frame before the time asked for: on from there */
+		BOOL at_target = engine->move_target != VC_TIME_UNKNOWN && time <= engine->move_target;
+		if (time != VC_TIME_UNKNOWN && !at_target)
+			clock_place(&engine->clock, time); /* the film's first picture, or one after the time a move asked for */
+		if (engine->move_target != VC_TIME_UNKNOWN)
+			skip_moved(&engine->skip, clock_wall());
 		film_clock_start(engine);
+		Signal(FindTask(NULL), 1UL << engine->video_signal); /* another pass: sound held for this picture goes on */
 	}
 }
 
@@ -227,7 +279,8 @@ static BOOL frame_late(const struct engine *engine, const struct VCFrame *frame,
  * @engine: the engine
  *
  * The first picture after an open or a seek is shown at once, playing or
- * not.  A picture whose successor is due as well is dropped, and so is one
+ * not; after a seek those before the time asked for are passed over
+ * (before_move_time()).  A picture whose successor is due as well is dropped, and so is one
  * further behind the clock than LATE_LIMIT: showing costs time, and only
  * pictures not shown let the video catch the clock up again.  For a picture
  * not yet due the engine's timer is set.  While the display is busy with the
@@ -240,7 +293,10 @@ void pictures_show(struct engine *engine)
 		const struct VCFrame *frame = engine->ready_frames[engine->ready_head];
 		if (!engine->first_shown)
 		{
-			ready_take(engine, TRUE);
+			if (before_move_time(engine, frame))
+				ready_pass_over(engine);
+			else
+				ready_take(engine, TRUE);
 			continue;
 		}
 		if (engine->state != ENGINE_PLAYING)
@@ -255,4 +311,19 @@ void pictures_show(struct engine *engine)
 		TRACE_TAKEN(!late, frame->Pts, now);
 		ready_take(engine, !late);
 	}
+}
+
+/**
+ * pictures_ended() - The decoder has given its last picture: a move past it goes back to it.
+ * @engine: the engine
+ *
+ * A move to a time after the film's last picture (the slider at its end)
+ * passed every picture over, and none would stand.  The film moves again to
+ * the last one passed over, which then shows; that it was passed over
+ * because it came before the first move's time keeps this from going round.
+ */
+void pictures_ended(struct engine *engine)
+{
+	if (!engine->first_shown && engine->move_passed != VC_TIME_UNKNOWN && engine->move_passed < engine->move_target)
+		film_seek(engine, engine->move_passed, TRUE);
 }

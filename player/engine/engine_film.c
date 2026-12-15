@@ -118,16 +118,23 @@ void film_run(struct engine *engine, BOOL run)
 }
 
 /**
- * film_seek() - Move to the key frame at or before a time.
+ * film_seek() - Move to a time, or to the key frame at or before it.
  * @engine: the engine
  * @time:   the film's time
+ * @exact:  to the time itself
  *
- * The reader makes the move (reader_move()); until then the queues count as
- * empty.  A film that has ended stands still at the new place.
+ * The reader makes the move (reader_move()) to the key frame at or before
+ * the time; until then the queues count as empty.  The decoder starts at
+ * that key frame.  A move to the time passes the pictures up to it over
+ * (engine_pictures.c), the B-pictures among them not even decoded
+ * (engine_video.c), and the sound with them (engine_audio.c): the film goes on
+ * from the time itself, and the clock stays there.  A move to the key frame
+ * shows its picture at once, which moves the clock to its time.  A film that
+ * has ended stands still at the new place.
  *
  * Return: 0 or ENGINE_ERR_SEEK.
  */
-LONG film_seek(struct engine *engine, VCTime time)
+LONG film_seek(struct engine *engine, VCTime time, BOOL exact)
 {
 	if (!film_is_open(engine) || !engine->file_info.Seekable)
 		return ENGINE_ERR_SEEK;
@@ -138,6 +145,8 @@ LONG film_seek(struct engine *engine, VCTime time)
 	}
 	buffer_begin(engine);
 	reader_move(engine, time);
+	engine->move_target = exact ? time : VC_TIME_UNKNOWN;
+	engine->move_skipping = exact;
 	engine->statistics.seek_target = time;
 	video_flush(engine);
 	audio_flush(engine);
@@ -159,7 +168,7 @@ LONG film_seek(struct engine *engine, VCTime time)
  */
 void film_reseek(struct engine *engine)
 {
-	if (film_seek(engine, clock_now(&engine->clock)) != 0)
+	if (film_seek(engine, clock_now(&engine->clock), TRUE) != 0)
 		film_clock_start(engine);
 }
 
@@ -196,6 +205,8 @@ static LONG opening_start(struct engine *engine)
 	BOOL started = reader_start(engine);
 	if (started)
 		engine->state = ENGINE_OPENING;
+	engine->move_target = VC_TIME_UNKNOWN; /* the film starts at its first picture */
+	engine->move_skipping = FALSE;
 	engine->error = started ? 0 : ENGINE_ERR_NOMEM;
 	engine->error_cause = 0;
 	return engine->error;
@@ -205,7 +216,7 @@ static LONG opening_start(struct engine *engine)
  * film_load() - Open a film; it stands still at its first picture then.
  * @engine:        the engine, no film open
  * @name:          the film's path or address
- * @from:          where it starts: at the key frame at or before this time
+ * @from:          where it starts
  * @keep_playlist: keep a playlist the address answers with for the front (engine_playlist())
  *
  * The reader opens it meanwhile: the film is ENGINE_OPENING until opening_follow() signals the front.
@@ -332,7 +343,7 @@ static void opening_follow(struct engine *engine)
 	else
 	{
 		if (engine->open_from > 0)
-			film_seek(engine, engine->open_from); /* a film that cannot be moved in starts at its beginning */
+			film_seek(engine, engine->open_from, TRUE); /* a film that cannot be moved in starts at its beginning */
 		reader_wake(engine); /* the decoders want packets now */
 		if (engine->play_wanted)
 			film_run(engine, TRUE);
