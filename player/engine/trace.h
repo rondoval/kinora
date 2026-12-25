@@ -37,20 +37,23 @@ enum trace_slot
 };
 
 #ifdef KINORA_TRACE
-#include <debug.h>
-#include <perf.h>
+#include <exec/types.h>
 #include <libraries/videocodec.h>
-extern struct perf trace_perf;
-extern struct perf_hist trace_reads;
-#define TRACE_T0(var) PERF_T0(var)
-#define TRACE_ADD(slot, var) PERF_ADD(&trace_perf, (slot), (var))
-#define TRACE_VALUE(slot, us) PERF_ADD(&trace_perf, (slot), get_time() - (u32)(us)) /* a value, not a time taken */
-#define TRACE_READ_ADD(var) PERF_HIST_ADD(&trace_reads, get_time() - (var))
+/* emu68-common's headers stay in trace.c: their struct clock is another than the film's (clock.h) */
+#define TRACE_OPEN() trace_open()
+#define TRACE_T0(var) ULONG var = trace_now()
+#define TRACE_ADD(slot, var) trace_add((slot), trace_now() - (var))
+#define TRACE_VALUE(slot, us) trace_add((slot), (ULONG)(us)) /* a value, not a time taken */
+#define TRACE_READ_ADD(var) trace_read_add(trace_now() - (var))
 #define TRACE_PACKET(pts, dts) trace_packet((pts), (dts))
 #define TRACE_WATCH() trace_watch()
 #define TRACE_UNWATCH() trace_unwatch()
 #define TRACE_WOKE(due, now) trace_woke((due), (now))
 #define TRACE_TAKEN(shown, pts, now) trace_taken((shown), (pts), (now))
+BOOL trace_open(void);
+ULONG trace_now(void);
+void trace_add(enum trace_slot slot, ULONG us);
+void trace_read_add(ULONG us);
 void trace_report(void);
 void trace_packet(VCTime pts, VCTime dts);
 void trace_watch(void);
@@ -58,6 +61,7 @@ void trace_unwatch(void);
 void trace_woke(VCTime due, VCTime now);
 void trace_taken(BOOL shown, VCTime pts, VCTime now);
 #else
+#define TRACE_OPEN() TRUE
 #define TRACE_T0(var) ((void)0)
 #define TRACE_ADD(slot, var) ((void)0)
 #define TRACE_VALUE(slot, us) ((void)0)

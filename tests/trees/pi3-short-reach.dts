@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * pi3-short-reach.dts - no board: the Pi 3 with a VideoCore that reaches the lowest 512 MiB.
+ */
+/include/ "pi3-guest.dts"
+
+/ {
+	soc {   /* #address-cells = <1>, #size-cells = <1>; so has the root */
+		dma-ranges = <0xc1000000  0x01000000  0x1f000000>;
+	};
+};

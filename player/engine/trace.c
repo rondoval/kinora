@@ -3,9 +3,14 @@
  * trace.c - the engine's perf slots, their report and the notes between
  * (trace.h); built only with KINORA_TRACE.
  */
+#include <stdio.h>
+
 #include <debug.h>
+#include <devtree.h>
 #include <exec/tasks.h>
+#include <perf.h>
 #include <proto/exec.h>
+#include <timing.h>
 
 #include "trace.h"
 #include "time_units.h"
@@ -34,8 +39,52 @@ static struct perf_counter slots[TRACE_SLOTS];
 static u32 read_buckets[READ_BOUNDS + 1];
 static u32 reported_at;
 
-struct perf trace_perf = {"kinora", slot_names, slots, TRACE_SLOTS};
-struct perf_hist trace_reads = {"kinora", "read", read_bounds, read_buckets, READ_BOUNDS};
+static struct clock trace_clock; /* what every time here is read from; trace_open() finds it */
+static struct perf trace_perf = {&trace_clock, "kinora", slot_names, slots, TRACE_SLOTS};
+static struct perf_hist trace_reads = {"kinora", "read", read_bounds, read_buckets, READ_BOUNDS};
+
+/**
+ * trace_open() - Find the clock the times are read from; before anything else here is called.
+ *
+ * Return: TRUE, FALSE when the device tree has none; that is printed.
+ */
+BOOL trace_open(void)
+{
+	APTR tree = OpenResource((CONST_STRPTR) "devicetree.resource");
+	if (tree != NULL && DT_GetClock(tree, &trace_clock))
+		return TRUE;
+	printf("Kinora's trace build needs the device tree's clock\n");
+	return FALSE;
+}
+
+/**
+ * trace_now() - The time, for a stage's start and end.
+ *
+ * Return: microseconds; they wrap.
+ */
+ULONG trace_now(void)
+{
+	return get_time(&trace_clock);
+}
+
+/**
+ * trace_add() - Count a time or a value in a slot.
+ * @slot: the slot
+ * @us:   microseconds
+ */
+void trace_add(enum trace_slot slot, ULONG us)
+{
+	PERF_ADD(&trace_perf, slot, get_time(&trace_clock) - us);
+}
+
+/**
+ * trace_read_add() - Count a read in the reads' spread.
+ * @us: how long it took
+ */
+void trace_read_add(ULONG us)
+{
+	PERF_HIST_ADD(&trace_reads, us);
+}
 
 /**
  * trace_report() - Print the slots and the reads' spread, every REPORT_EVERY.
@@ -44,7 +93,7 @@ struct perf_hist trace_reads = {"kinora", "read", read_bounds, read_buckets, REA
  */
 void trace_report(void)
 {
-	u32 now = get_time();
+	u32 now = get_time(&trace_clock);
 	if (now - reported_at < REPORT_EVERY)
 		return;
 	reported_at = now;
@@ -123,7 +172,7 @@ void trace_launched(void);
  */
 __attribute__((used)) void trace_switched(void)
 {
-	switched_at = get_time();
+	switched_at = get_time(&trace_clock);
 	switched_state = watched->tc_State;
 }
 
@@ -132,7 +181,7 @@ __attribute__((used)) void trace_switched(void)
  */
 __attribute__((used)) void trace_launched(void)
 {
-	u32 away = get_time() - switched_at;
+	u32 away = get_time(&trace_clock) - switched_at;
 	if (switched_state == TS_READY)
 	{
 		since_picture.preempted_us += away;
@@ -168,7 +217,7 @@ __asm__("	.text\n"
  */
 static void since_picture_start(void)
 {
-	since_picture.from = get_time();
+	since_picture.from = get_time(&trace_clock);
 	since_picture.preempted_us = 0;
 	since_picture.preempted_count = 0;
 	since_picture.waited_us = 0;
@@ -224,7 +273,7 @@ void trace_woke(VCTime due, VCTime now)
 void trace_taken(BOOL shown, VCTime pts, VCTime now)
 {
 	u32 late = pts != VC_TIME_UNKNOWN && now > pts ? (u32)(now - pts) : 0;
-	u32 since = get_time() - since_picture.from;
+	u32 since = get_time(&trace_clock) - since_picture.from;
 	u32 preempted = since_picture.preempted_us;
 	u32 waited = since_picture.waited_us;
 	TRACE_VALUE(shown ? TRACE_SHOWN : TRACE_DROPPED, late);

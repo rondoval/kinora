@@ -17,6 +17,7 @@
 #include <proto/graphics.h>
 
 #include "engine/clock.h"
+#include "engine/trace.h"
 #include "gui/gui.h"
 #include "array_count.h"
 
@@ -136,7 +137,7 @@ int main(int argc, char **argv)
 	}
 	struct gui_setup setup = {0};
 	int result = RETURN_FAIL;
-	if (libraries_open() && clock_open())
+	if (libraries_open() && TRACE_OPEN() && clock_open())
 	{
 		if (argc == 0)
 		{

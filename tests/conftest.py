@@ -26,7 +26,13 @@ from kinoratest.material import Material  # noqa: E402
 from kinoratest.peer import NetServer  # noqa: E402
 from kinoratest.player import Player, settings_for_tests  # noqa: E402
 
-plugin.configure(plugin.Suite(name="Kinora", component="kinora", tests_dir=TESTS, ram="RAM:kn"))
+
+class KinoraSuite(plugin.Suite):
+    """The suite's checkout is Kinora's; a stack component's is two directories further up."""
+    stack_dir = ROOT
+
+
+plugin.configure(KinoraSuite(name="Kinora", component="kinora", tests_dir=TESTS, ram="RAM:kn"))
 pytest_plugins = ["emu68test.plugin"]
 
 KINORA = "SYS:Utilities/Kinora/Kinora"

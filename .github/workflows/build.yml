@@ -30,7 +30,7 @@ jobs:
       - name: Code gates (Kinora, videocodec-library, rpivid-codec)
         run: |
           set -euo pipefail
-          tests/run.sh host
+          tests/run.sh host -m "not logic"
           external/videocodec-library/tests/run.sh host -m gates
           external/rpivid-codec/tests/run.sh gates
 

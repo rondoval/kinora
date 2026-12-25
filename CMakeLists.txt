@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(kinora VERSION 0.3 LANGUAGES C ASM) # ASM: emu68-common's memory functions, in every FFmpeg binary (ffmpeg/)
+project(kinora VERSION 0.4 LANGUAGES C ASM) # ASM: emu68-common's memory functions, in every FFmpeg binary (ffmpeg/)
 # The one version of the repository: every binary reports it. Bump it here only.
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
@@ -23,7 +23,7 @@ add_compile_definitions(
 
 # emu68-common (external/emu68-common): the SFD generator, debug output, the test harness.
 # scripts/docker-build.sh builds it first and passes its prefix.
-find_package(Emu68Common 2.3 CONFIG REQUIRED)
+find_package(Emu68Common 3.0 CONFIG REQUIRED) # 3.0: DT_FindCompatible(), dma_mem_find_window(), DT_GetClock()
 # Python runs scripts/romtag-version.py after each libnix library's link (ffmpeg/CMakeLists.txt).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -76,6 +76,7 @@ add_subdirectory(audiocodec)
 add_subdirectory(videocodec-ffmpeg)
 add_subdirectory(player)
 add_subdirectory(tools)
+add_subdirectory(tests/logic kinora/tests/logic) # built, never installed; in the place where the test harness looks
 
 # The video libraries' files, from their prefix into Kinora's install tree as they lie
 # there: LIBS/videocodec.library and LIBS/videocodec/ (videocore.codec, rpivid.codec),

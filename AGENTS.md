@@ -46,20 +46,29 @@ holds the rules only: no history, no how-it-works.
   codec or container added to a configuration goes into `tests/material/training.sh` and
   `tests/train/test_train.py` too: untrained code is laid out as cold. The host builds in
   `tests/material/make.sh` keep `scripts/build-ffmpeg.sh`'s configurations, or the
-  references are another FFmpeg's.
+  references are another FFmpeg's. `profiles/audio/libavcodec/dca_xll.gcda` stays out on
+  purpose: with it, the build image's gcc stops with an internal error in its code hoisting
+  for the 68040 (AmigaPorts/m68k-amigaos-gcc#518, fixed upstream after the image's pin).
+  `scripts/pgo-train.py merge` writes it again: delete it after every merge until the image has
+  the fix.
 - `KINORA_CONFIGURE_ARGS="-DKINORA_TRACE=ON -DEMU68_DEBUG_BACKEND=pistorm" ./build.sh`: the
   engine's and the flipper's timings as emu68-common perf slots (`player/engine/trace.h`) on
   Emu68's debug port every 2 s, for emu68-common's `scripts/perf-report.py`, and notes where a
   film's times jump and what the engine's task did before each dropped picture. The backend
   brings emu68-common's perf printer, which the forced `off` leaves out (the link fails
   without it), and makes the video libraries debug builds too: install only the player from
-  it. Never for a release; the next build without them is a plain one again.
+  it. Never for a release; the next build without them is a plain one again. Only `trace.c`
+  includes emu68-common's headers: their `struct clock` is another than the film's.
 - `tests/run.sh host` after any change to C: the code gates (a kernel-doc comment on every
   function, cyclomatic complexity 10 at most, 15 with an entry and a reason in
   `tests/complexity-allow.txt`), and the units of plain C, built with the host's compiler and
   run: `parsers/`, the engine's skip ladder, demuxer.library's timeline and others, as
   `tests/host/test_units.py` lists them. They stay without an Amiga call or header, and
-  without FFmpeg's.
+  without FFmpeg's. It also runs the logic tier (`tests/logic/`, `-m logic`): code that reads the
+  device tree, built for the 68k and run under vamos; build first, and have `vamos` and `dtc`.
+- No machine address or limit of the Pi's RAM in the code: they come from the device tree,
+  through emu68-common, with the node found by its `compatible`. A gate looks for numbers that
+  could be a peripheral's address; `address-literals.txt` lists the ones that are none.
 - `tests/run.sh hw --server amiga-cm4` after a change to a library, a tool or the player: it
   installs the build in its real places, then runs the libraries' tools and drives Kinora
   through its ARexx port (`-m smoke` for the quick part, `--no-install` to check instead
@@ -67,6 +76,18 @@ holds the rules only: no history, no how-it-works.
 - Hardware runs are the user's to allow. The machines are shared with other sessions: ask
   before any call to an Amiga. Test files go to `RAM:kinora`; run anything that can crash
   detached (`Run >NIL:`), since a crash inside an agent command blocks the agent.
+- Outside the suite's fixture, a film played joins Kinora's recent films and keeps its place:
+  save `ENVARC:Kinora.prefs` and `ENV:Kinora.prefs` first and put them back after. A film named
+  on the command line that has a kept place asks first and waits; ARexx `OPEN` never asks. The
+  sound unit in a machine's prefs is its user's: a test that needs another sets it and puts it
+  back.
+- A decode as fast as it goes (`FilmInfo <film> VIDEO`, more so with `PRI 6`) holds the agent
+  off until it ends and starves the SMB file system's handler: bound it with `PACKETS`, and
+  never run one at priority 6 on a film read over SMB.
+- A film that drops pictures: ARexx `STATISTICS` first; then `FilmInfo <film> PACKETS <n>` for
+  the demuxer's times, and `FilmInfo <film> VIDEO FORMAT I420 MD5` for each picture's time as
+  the decoder gives it; the trace build (above) for what the engine's task did before each
+  drop.
 
 ## Rules
 

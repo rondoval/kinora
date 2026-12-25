@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * no-reach.dts - no board: the CM4 with a VideoCore whose window lies past all of Emu68's RAM.
+ */
+/include/ "cm4-guest.dts"
+
+/ {
+	soc {   /* #address-cells = <1>, #size-cells = <1>; the root has <2> and <1> */
+		dma-ranges = <0xc0000000  0x0 0x80000000  0x10000000>;
+	};
+};

@@ -1363,8 +1363,8 @@ kinora/
 ## 13. Testing
 
 - **`tests/run.sh host`:** no Amiga: the code gates (a kernel-doc comment on every function,
-  the complexity limit), and the units of plain C built with the host's compiler, warnings as
-  errors, and run, a test program each (`tests/host/test_units.py`):
+  the complexity limit, no peripheral's address), and the units of plain C built with the host's
+  compiler, warnings as errors, and run, a test program each (`tests/host/test_units.py`):
   - `parsers/` (`parsers_test.c`) against ICY bodies and playlists cut at every size, and a TV
     channel list's titles;
   - the skip ladder (6.3, `skip_test.c`): its steps, proofs, jumps and steps back, and a
@@ -1382,6 +1382,12 @@ kinora/
   - a film's times as people read and type them (`film_time_test.c`);
   - a film's name as people see it (`film_name_test.c`): its label and its drawer, from a path or an
     address, and a password in an address never shown.
+
+  And the logic tier (`tests/logic/`): code that reads the device tree, built for the 68k and run
+  under vamos over the boards' trees (CM4, Pi 3, Pi 5, each as Emu68 hands it out today and as it
+  will) and made-up ones (`tests/trees/`): where ffmpegvideo.codec's pictures live (section 14). It
+  needs `vamos` and `dtc`, and fails without them; CI, which has neither, leaves it out
+  (`-m "not logic"`).
 - **`tests/run.sh hw --server <machine>`:** a pytest suite on the common harness
   (`emu68test`) that installs the build in its real places first (the machine's own files are
   kept on the host) and runs on the Amiga:
@@ -1499,9 +1505,12 @@ flowchart LR
   picture's size is first known: I420, each row of whole 64 bytes, the luma rows a multiple of
   16 and at least as many as FFmpeg writes (an MPEG-4 picture of 400 rows writes 416), the two
   chroma planes after them, every frame on a 64-byte line: what the VideoCore's converter
-  imports. The VPU reaches only the lowest GiB of the Pi's RAM, so the frames come from
-  emu68-common's DMA pool over the Fast RAM regions wholly below it, as rpivid.codec's do, and
-  never from beyond it: a picture without room there fails the session. Plain Fast RAM fills
+  imports. The VPU reaches only a part of the Pi's RAM (the lowest GiB of a Pi 4's), which the
+  device tree tells at the node of its message interface (`brcm,bcm2711-vchiq`, on a Pi 3
+  `brcm,bcm2836-vchiq`). So the frames come from emu68-common's DMA pool over the Fast RAM regions
+  wholly within it, as rpivid.codec's do, and never from beyond it: a picture without room there
+  fails the session. A machine without that node (a Pi 5) has no converter that imports, and there
+  every region will do. Plain Fast RAM fills
   the low GiB first (Exec's list has it first, all at one priority), so a large file in `RAM:`
   can take all of it, and then no 68k-decoded film shows a picture until the memory comes
   back. `VCStreamInfo` gives the frame (width in the row's pixels, the rows) and

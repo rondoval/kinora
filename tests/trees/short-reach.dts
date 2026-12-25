@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * short-reach.dts - no board: the CM4 with a VideoCore that reaches the lowest 512 MiB.
+ */
+/include/ "cm4-guest.dts"
+
+/ {
+	soc {   /* #address-cells = <1>, #size-cells = <1>; the root has <2> and <1> */
+		dma-ranges = <0xc1000000  0x0 0x01000000  0x1f000000>;
+	};
+};
