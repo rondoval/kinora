@@ -3,8 +3,6 @@
 - **Kinora takes the Raspberry Pi's addresses from the device tree** instead of having them
   built in: the clock, the H.265 block, and which memory the VideoCore reaches. So it goes on
   working with an Emu68 that lays the machine out in another way.
-- **On a Pi 5, films the 68k decodes can use all of the memory** for their pictures, not only
-  the first GB.
 - The video libraries are `videocodec-library` 0.9 and `rpivid-codec` 0.8; what they play is
   unchanged.
 

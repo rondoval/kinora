@@ -22,7 +22,7 @@ LOW = (0x01000020, 0x08000000)
 HIGH = (0x41000020, 0x79800000)
 ACROSS = (0x30000020, 0x50000000)       # made up: a block that crosses the end of the lowest GiB
 PI3_RAM = {"pi3": (0x01000020, 0x3B400000), "pi3-guest": (0x01000020, 0x38C00000)}
-PI5_RAM = ((0x42000020, 0x79000000), (0x01000020, 0x3B800000))
+PI5_RAM = ((0x42000020, 0x78000000), (0x01000020, 0x3A800000))
 
 
 @pytest.fixture(scope="session")
