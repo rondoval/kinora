@@ -23,6 +23,9 @@ if [ ! -f "$harness/emu68test/plugin.py" ]; then
     echo "run.sh: no test harness in $harness: build first (scripts/docker-build.sh)" >&2
     exit 10
 fi
+if [ -f "$root/external/emu68-common/testing/check-installed.sh" ]; then      # an older emu68-common has none
+    sh "$root/external/emu68-common/testing/check-installed.sh" "$harness" || exit 10
+fi
 venv="$here/.venv"
 if [ ! -x "$venv/bin/python" ] || ! "$venv/bin/python" -c "import numpy, PIL" 2>/dev/null; then
     [ -x "$venv/bin/python" ] || python3 -m venv "$venv"
