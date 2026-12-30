@@ -55,6 +55,10 @@ film mpeg1.mkv "$SD" -c:v mpeg1video -b:v 2M -bf 2 -g 15 -an
 film h263.mkv "crop=950:534,scale=352:288" -t 20 -c:v h263 -b:v 800k -g 250 -an
 film flv1.mkv "$SD" -t 20 -c:v flv -b:v 1200k -g 250 -an
 film theora.mkv "$SD" -c:v libtheora -b:v 1200k -g 250 -map 1:a -c:a libvorbis -ac 2
+# H.264 on the 68k (a machine without the VideoCore's decoder): Baseline's CAVLC without B-pictures, a broadcast's
+# interlaced Main, and High at 720p in the films further down (h264.mkv, h264.ts)
+film h264_base.mp4 "$SD" -c:v libx264 -profile:v baseline -b:v 1500k -g 250 -an
+film h264_576i.ts "$PAL" -c:v libx264 -profile:v main -flags +ildct+ilme -top 1 -b:v 4M -g 25 -bf 2 -aspect 16:9 -an
 
 # the same in AVI and in programme streams: times in decode order, DivX 5's packed B-pictures
 # (tests/material/avi_pack.py), a VCD's MPEG-1 and a DVD's MPEG-2 with its sound in AC-3 and LPCM

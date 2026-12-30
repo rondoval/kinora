@@ -9,7 +9,8 @@ from kinoratest.tools import (VCC_H263, VCC_H264, VCC_MPEG1, VCC_MPEG2, VCC_MPEG
                               video_decoders)
 
 BACKEND = "ffmpegvideo.codec"
-SOFTWARE_ROWS = {VCC_MPEG1, VCC_MPEG2, VCC_MPEG4, VCC_MSMPEG4, VCC_H263, VCC_THEORA}
+SOFTWARE_ROWS = {VCC_MPEG1, VCC_MPEG2, VCC_MPEG4, VCC_MSMPEG4, VCC_H263, VCC_THEORA, VCC_H264}
+H264_SOFTWARE = (720, 576)   # the largest H.264 picture the 68k is asked to decode
 VCF_I420, VCF_BGRA32 = 1, 7
 VCERR_NOBACKEND = -3
 PRIORITY_SOFTWARE = 0
@@ -26,15 +27,15 @@ def host_digests(material, clip: str) -> list[str]:
 @pytest.mark.smoke
 def test_rows_are_listed(device):
     """The backend has a session row of software's priority for each codec it decodes, writing I420, with the
-    VideoCore's converter behind it for the screen's formats; H.264 stays the VideoCore's."""
+    Pi's converter behind it for the screen's formats; its H.264 row ends at standard definition."""
     rows = video_decoders(device)
     ours = {int(row["codec"]): row for row in rows if row["backend"] == BACKEND}
     assert set(ours) == SOFTWARE_ROWS
+    assert tuple(int(n) for n in ours[VCC_H264]["max"].split("x")) == H264_SOFTWARE
     for row in ours.values():
         assert int(row["priority"]) == PRIORITY_SOFTWARE
         assert int(row["formats"], 16) == 1 << VCF_I420
         assert int(row["chain"], 16) & (1 << VCF_BGRA32)
-    assert all(row["backend"] != BACKEND for row in rows if int(row["codec"]) == VCC_H264)
 
 
 @pytest.mark.parametrize("clip", films.VIDEO + films.IN_CONTAINERS)
@@ -61,10 +62,20 @@ def test_pictures_come_at_their_times(device, material, clip):
     assert sum(step != FRAME_MS for step in steps) <= 1, f"steps {sorted(set(steps))}"
 
 
-def test_h264_stays_on_the_videocore(device, material):
-    """An H.264 film goes to the VideoCore, the hardware row of higher priority."""
+def test_h264_goes_to_the_hardware_that_has_it(device, material):
+    """An H.264 film of standard definition goes to the VideoCore, the hardware row of higher priority; on a machine
+    without that decoder (a Pi 5) the 68k decodes it."""
+    hardware = any(int(row["codec"]) == VCC_H264 and int(row["priority"]) > PRIORITY_SOFTWARE for row in video_decoders(device))
     decode = video_decode(device, f"{material.ram('a.mkv')} FORMAT BGRA32")
-    assert decode.rc == 0 and decode.facts["backend"] == "videocore.codec", decode.text
+    assert decode.rc == 0 and decode.facts["backend"] == ("videocore.codec" if hardware else BACKEND), decode.text
+    assert decode.num("pictures") == 100
+
+
+def test_h264_past_standard_definition_is_not_the_68ks(device, material):
+    """A 720p H.264 film named for the 68k's decoder gives no picture: it would not keep up (docs/architecture.md,
+    14). The file says no size before its first picture, so the session opens and the decoder refuses that picture."""
+    decode = video_decode(device, f"{material.ram(films.H264_720)} BACKEND {BACKEND}")
+    assert decode.num("pictures") == 0 and decode.num("decode") != 0, decode.text
 
 
 def test_vp8_is_refused(device, material):
@@ -100,11 +111,11 @@ def test_a_move_goes_on_from_its_key_frame(device, material, clip):
 
 
 def test_the_converter_behind_makes_rgb(device, material):
-    """Asked for BGRA32 at a window's size, the session puts the VideoCore's converter behind the decoder: every
-    picture comes, at that size."""
+    """Asked for BGRA32 at a window's size, the session puts the Pi's converter (the VideoCore's, or a Pi 5's image
+    processor) behind the decoder: every picture comes, at that size."""
     decode = video_decode(device, f"{material.ram('xvid.mkv')} FORMAT BGRA32 WIDTH 736 HEIGHT 400")
     assert decode.rc == 0 and decode.num("decode") == 0, decode.text
-    assert decode.facts["backend"] == BACKEND and decode.facts["converter"] == "videocore.codec"
+    assert decode.facts["backend"] == BACKEND and decode.facts["converter"] in ("videocore.codec", "pisp.codec")
     assert decode.num("pictures") == len(host_digests(material, "xvid.mkv"))
     info = decode.infos[0]
     assert int(info["format"]) == VCF_BGRA32 and (int(info["width"]), int(info["height"])) == (736, 400)

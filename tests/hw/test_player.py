@@ -11,6 +11,7 @@ import pytest
 from emu68test import screen
 from kinoratest import material as films
 from kinoratest.player import ERR_FILE, ERR_FORMAT, ERR_VIDEO, PREFS_KEPT
+from kinoratest.tools import video_decoders
 from kinoratest.windows import LAST_BUTTON, picture_point, requester_press, window_part, windows
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +36,14 @@ def counted(line: str, pattern: str) -> int:
     """A count in the statistics' Pictures line; 0 where the line leaves it out, as it does a count of none."""
     found = re.search(pattern, line)
     return int(found.group(1)) if found else 0
+
+
+@pytest.fixture
+def heavy_is_heavy(device):
+    """Skip where the heavy films are not heavy: a Pi 5, told by its lack of VideoCore codecs, decodes 1080p50 MPEG-2
+    in time (50.7 pictures a second, none late, 2026-12-28), so nothing there falls behind."""
+    if all(row["backend"] != "videocore.codec" for row in video_decoders(device)):
+        pytest.skip("this machine decodes the heavy films in time (a Pi 5)")
 
 
 def pictures_watched(player, film: str) -> list[str]:
@@ -85,15 +94,16 @@ def test_a_film_plays_through_its_silent_parts(player, material, name, length_ms
 @pytest.mark.parametrize("clip", ["xvid.mkv", "mpeg2.ts", "xvid.avi", "mpeg2.vob"])
 def test_plays_a_film_the_68k_decodes(player, material, clip):
     """Six seconds of MPEG-4 Part 2 and of interlaced MPEG-2, in Matroska, a transport stream, AVI and a VOB, decoded
-    by ffmpegvideo.codec and converted by the VideoCore into the window: every picture shown, the film ended, nothing
-    failed; the statistics name both."""
+    by ffmpegvideo.codec and converted by the Pi's hardware (the VideoCore, or a Pi 5's image processor) into the
+    window: every picture shown, the film ended, nothing failed; the statistics name both."""
     pictures = len(material.path(clip + ".host.md5").read_text().split())
     player.start(material.ram(clip))
     end = player.wait_for(lambda s: s.state == "ENDED", 30, "the film's end")
     assert end.error == 0 and end.width == 720
     assert end.shown >= pictures - 3 and end.dropped <= 2
     codecs = player.statistics()["Codecs"]
-    assert codecs.startswith("video ffmpegvideo.codec, converted by videocore.codec"), codecs
+    assert codecs.startswith(("video ffmpegvideo.codec, converted by videocore.codec",
+                              "video ffmpegvideo.codec, converted by pisp.codec")), codecs
 
 
 @pytest.mark.parametrize("name", ["d.avi", "e.vob"])
@@ -114,7 +124,7 @@ def test_pictures_at_one_time_are_given_times_of_their_own(player, material):
     assert counted(player.statistics()["Pictures"], RETIMED) == films.MISTIMED_PICTURES
 
 
-def test_a_film_too_heavy_without_b_pictures_jumps_to_its_key_frames(player, material):
+def test_a_film_too_heavy_without_b_pictures_jumps_to_its_key_frames(player, material, heavy_is_heavy):
     """Twenty seconds of 1080p50 MPEG-2 without B-pictures, more than the 68k decodes in real time: its pictures come
     from the decoder late, leaving out B-pictures is found to leave nothing out and given up for the rest of the film,
     and the engine jumps to the next key frame instead, so the film plays on rather than standing still."""
@@ -126,7 +136,7 @@ def test_a_film_too_heavy_without_b_pictures_jumps_to_its_key_frames(player, mat
         assert all(SKIPPING_B not in line for line in lines[given_up[0]:]), lines
 
 
-def test_a_film_too_heavy_with_b_pictures_leaves_them_out(player, material):
+def test_a_film_too_heavy_with_b_pictures_leaves_them_out(player, material, heavy_is_heavy):
     """The same with B-pictures: the decoder leaves them out once its pictures come late, and the proof that this
     leaves pictures out keeps it so, while the engine jumps or after the film caught up."""
     lines = pictures_watched(player, material.ram(films.HEAVY_B))
@@ -337,9 +347,10 @@ def test_statistics_are_told_and_shown(player, device, material):
     player.start(material.ram(films.FILM))
     player.playing_at(3000)
     lines = player.statistics()
-    assert lines["Video"].startswith("H.264 1280x720, 25.000 pictures a second")
+    codec, decoder = ("H.264", "videocore.codec") if material.films == "h264" else ("H.265", "rpivid.codec")
+    assert lines["Video"].startswith(f"{codec} 1280x720, 25.000 pictures a second")
     assert lines["Audio"].startswith("AAC 48000 Hz, 2 channels")
-    assert lines["Codecs"] == "video videocore.codec; audio ffmpegaudio.codec"
+    assert lines["Codecs"].startswith(f"video {decoder}") and lines["Codecs"].endswith("; audio ffmpegaudio.codec")
     rate = float(lines["Pictures"].split()[0])
     assert 23.5 < rate < 26.5 and "running" in lines["Clock"]
     corner = (0.06, 0.25)
@@ -354,15 +365,15 @@ def test_statistics_are_told_and_shown(player, device, material):
 
 def test_a_film_that_does_not_open_says_why(player, device, material):
     """OPEN answers why a film did not open, and a requester beside the player says it without holding the port: a
-    file that is not there, one that is no film, a video the decoder refuses (10-bit H.265 above 1080p). The newest
+    file that is not there, one that is no film, a video the decoder refuses (H.265 wider than 4096 pixels). The newest
     failure's requester replaces the one before, its button takes it away, and a film opened afterwards plays."""
-    refused, short, nonsense = material.ram(films.MAIN10), material.ram(films.SHORT), material.ram("plain.srt")
+    refused, short, nonsense = material.ram(films.TOO_LARGE), material.ram(films.SHORT), material.ram("plain.srt")
     player.start()
     missing = player.rexx(f"OPEN {device.ram}/missing.mkv")
     assert missing.startswith(f"{ERR_FILE} The file could not be read: "), missing
     assert player.rexx(f"OPEN {nonsense}") == f"{ERR_FORMAT} Kinora does not read this kind of file."
     answer = player.rexx(f"OPEN {refused}")
-    assert answer == f"{ERR_VIDEO} Its video is more than the decoder can do: H.265, 2048x1152.", answer
+    assert answer == f"{ERR_VIDEO} Its video is more than the decoder can do: H.265, 4160x2336.", answer
     status = player.status()
     assert status.state == "EMPTY" and status.error == int(ERR_VIDEO)
     time.sleep(1)

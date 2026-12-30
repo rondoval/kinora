@@ -36,9 +36,14 @@ JUMP_PAST_MS = 2500         # pictures up to this far past the jump came by then
 CLOSE_AFTER_S = 4           # how long a live stream whose playlist stays away plays before it is closed
 CLOSED_WITHIN_S = 3         # and how soon the player is empty then
 SOUND = re.compile(r"^Audio: AAC \d+ Hz, 2 channels", re.MULTILINE)
-# what the master names, in its order: (bandwidth, width, height, video codec, depth)
-MASTER = [(800000, 640, 360, VCC_H264, 8), (2500000, 1280, 720, VCC_H264, 8), (12000000, 3840, 2160, VCC_H264, 8),
-          (16000000, 3840, 2160, VCC_H265, 10)]
+
+
+def master(material) -> list[tuple[int, int, int, int, int]]:
+    """What the master names, in its order: (bandwidth, width, height, video codec, depth). The two small variants
+    are in the codec of this machine's films (material.films)."""
+    small = VCC_H264 if material.films == "h264" else VCC_H265
+    return [(800000, 640, 360, small, 8), (2500000, 1280, 720, small, 8), (12000000, 3840, 2160, VCC_H264, 8),
+            (16000000, 3840, 2160, VCC_H265, 10)]
 
 
 def variants_of(info) -> list[dict[str, str]]:
@@ -83,7 +88,7 @@ def test_a_masters_variants_are_listed_and_the_highest_taken(device, material, n
     assert_read(info)
     listed = [(int(v["bandwidth"]), int(v["width"]), int(v["height"]), int(v["video"]), int(v["depth"]))
               for v in variants_of(info)]
-    assert listed == MASTER
+    assert listed == master(material)
     assert all(int(v["audio"]) == ACC_AAC and int(v["frame_rate"]) == 25000 for v in variants_of(info))
     assert played(info) == (3, 4)
 
@@ -188,8 +193,8 @@ def played_to_its_end(player):
 
 
 def test_kinora_plays_the_variant_that_fits(player, netserver):
-    """Of the four, Kinora takes the 720p: the 4K H.264 is past the VideoCore's decoder, the 10-bit 4K past
-    rpivid.codec's 10-bit pictures, and both larger than the screen."""
+    """Of the four, Kinora takes the 720p: the 4K H.264 is past the VideoCore's decoder, and both it and the
+    10-bit 4K H.265, which rpivid.codec decodes, are larger than the screen."""
     player.start()
     player.open(f"{netserver.http}/f/{films.HLS_VARIANTS}")
     end = played_to_its_end(player)

@@ -20,7 +20,30 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 HERE="$ROOT/tests/material"
 SOURCE="$ROOT/build/ffmpeg/source"
-OUT="$ROOT/build/test-material"
+# KINORA_TEST_FILMS=h265 makes the player's films (plain.mkv and what is cut from it, short.mkv, groups.ts, HLS's
+# 360p and 720p variants) in H.265, into build/test-material-h265/: for a machine no hardware of which decodes
+# H.264 (a Pi 5), where the 68k decodes it only at standard definition. Everything else is the same in both.
+FILMS=${KINORA_TEST_FILMS:-h264}
+case "$FILMS" in
+h264)
+	OUT="$ROOT/build/test-material"
+	FILM_VIDEO="-c:v libx264"
+	FILM_GROUPS="-x264-params keyint=250:min-keyint=250:scenecut=0"
+	FILM_CODECS="avc1.4d401e avc1.4d401f"   # RFC 6381 names of the 360p and the 720p variant
+	FILM_FMP4=""
+	;;
+h265)
+	OUT="$ROOT/build/test-material-h265"
+	FILM_VIDEO="-c:v libx265 -x265-params log-level=error:open-gop=0"
+	FILM_GROUPS="-x265-params log-level=error:open-gop=0:keyint=250:min-keyint=250:scenecut=0"
+	FILM_CODECS="hvc1.1.6.L90.B0 hvc1.1.6.L93.B0"
+	FILM_FMP4="-tag:v hvc1"
+	;;
+*)
+	echo "KINORA_TEST_FILMS is h264 or h265, not $FILMS" >&2
+	exit 2
+	;;
+esac
 HOST="$ROOT/build/host"
 [ -f "$SOURCE/configure" ] || { echo "build first: scripts/docker-build.sh" >&2; exit 1; }
 
@@ -36,12 +59,12 @@ AUDIO="--disable-avformat --enable-swresample
 	--enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_u8,pcm_f32le,pcm_f32be
 	--enable-decoder=pcm_dvd,pcm_alaw,pcm_mulaw,adpcm_ima_wav,adpcm_ms"
 VIDEO="--disable-avformat --disable-swresample
-	--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora
-	--enable-parser=mpegvideo,mpeg4video"
-CLIPS="main10 radio hls 7 mpeg1_ip skip jump sparse mute hour groups" # the clips' list below: a new one makes everything again
+	--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora,h264
+	--enable-parser=mpegvideo,mpeg4video,h264"
+CLIPS="h264_720 toolarge radio hls 7 mpeg1_ip skip jump sparse mute hour groups" # the clips' list below: a new one makes everything again
 
 # The material made from another list or configurations is made again
-STAMP=$(printf '%s\n' "$DEMUXER" "$AUDIO" "$VIDEO" "$CLIPS" "$(cat "$SOURCE/.kinora-source")" | sha256sum | cut -d' ' -f1)
+STAMP=$(printf '%s\n' "$DEMUXER" "$AUDIO" "$VIDEO" "$CLIPS" "$FILM_VIDEO" "$(cat "$SOURCE/.kinora-source")" | sha256sum | cut -d' ' -f1)
 if [ -f "$OUT/.complete" ] && [ "$(cat "$OUT/.complete")" = "$STAMP" ]; then
 	echo "material in $OUT (complete)"
 	exit 0
@@ -152,7 +175,7 @@ printf '1\n00:00:01,000 --> 00:00:39,000\nZa\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 g\x
 printf '1\n00:00:01,000 --> 00:00:08,000\n<i>Slanted words</i>\n\n2\n00:00:09,000 --> 00:00:16,000\nHeavy words\n\n3\n00:00:17,000 --> 00:00:24,000\n<b>Heavy words</b>\n\n4\n00:00:25,000 --> 00:00:32,000\n{\\an8}Words at the top\n' > styles.srt
 printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=10000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=10000\nEND=25000\ntitle=Middle\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=25000\nEND=40000\ntitle=Closing\n' > chapters.txt
 $FF -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 40 \
-	-c:v libx264 -pix_fmt yuv420p -g 50 -b:v 2M -c:a aac -ac 2 plain.mkv
+	$FILM_VIDEO -pix_fmt yuv420p -g 50 -b:v 2M -c:a aac -ac 2 plain.mkv
 $FF -i plain.mkv -f lavfi -t 40 -i sine=frequency=880:sample_rate=48000 -i plain.srt -i chapters.txt \
 	-map 0:v -map 0:a -map 1:a -map 2 -map_metadata 3 -map_chapters 3 -c:v copy -c:a:0 copy -c:a:1 ac3 -ac:a:1 2 -c:s srt \
 	-metadata:s:a:0 language=eng -metadata:s:a:0 title=Low -metadata:s:a:1 language=pol -metadata:s:a:1 title=High \
@@ -163,11 +186,11 @@ $FF -i plain.mkv -map 0:v -map 0:a -t 8 -c copy -bsf:a noise=drop=1 mute.mkv
 # its first twenty seconds as a broadcast's recording comes: a transport stream whose clock stands at an hour
 $FF -i plain.mkv -t 20 -c copy -output_ts_offset 3600 hour.ts
 # a transport stream whose key frames are ten seconds apart
-$FF -f lavfi -i testsrc2=s=640x360:r=25:d=30 -f lavfi -i sine=f=440:d=30:r=48000 -c:v libx264 -preset veryfast \
-	-x264-params keyint=250:min-keyint=250:scenecut=0 -c:a aac groups.ts
+$FF -f lavfi -i testsrc2=s=640x360:r=25:d=30 -f lavfi -i sine=f=440:d=30:r=48000 ${FILM_VIDEO%% -x265-params*} -preset veryfast \
+	$FILM_GROUPS -c:a aac groups.ts
 # a short film for the playlist
 $FF -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=660:sample_rate=48000 -t 6 \
-	-c:v libx264 -pix_fmt yuv420p -g 25 -c:a aac -ac 2 short.mkv
+	$FILM_VIDEO -pix_fmt yuv420p -g 25 -c:a aac -ac 2 short.mkv
 
 # six seconds of each video codec the 68k decodes (ffmpegvideo.codec), a moving picture with
 # B-pictures where the codec has them, in the containers they come in; the host's decode of
@@ -211,8 +234,11 @@ $FF $HEAVY -bf 0 heavy_ip.ts
 # shellcheck disable=SC2086
 $FF $MOVING -an -c:v mpeg4 -b:v 1200k -bf 0 -g 25 \
 	-bsf:v "setts=pts=if(eq(mod(N\,5)\,3)\,PTS-1\,PTS):dts=if(eq(mod(N\,5)\,3)\,DTS-1\,DTS)" mistimed.mkv
-# a second of 10-bit H.265 above 1080p, which rpivid.codec refuses: the player's word on a film that does not open
-$FF -f lavfi -i testsrc2=s=2048x1152:r=25:d=1 -an -c:v libx265 -x265-params log-level=error -pix_fmt yuv420p10le main10.mkv
+# a second of H.264 at 720p whatever the films' codec: past what the 68k's H.264 row takes
+$FF -f lavfi -i testsrc2=s=1280x720:r=25:d=1 -an -c:v libx264 -pix_fmt yuv420p h264_720.mkv
+# a second of H.265 wider than the 4096 pixels rpivid.codec decodes: the player's word on a film that does not open
+# (a 10-bit film above 1080p served until rpivid.codec took those)
+$FF -f lavfi -i testsrc2=s=4160x2336:r=25:d=1 -an -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p toolarge.mkv
 
 # the same codecs in AVI and in programme streams: times in decode order (Xvid, and DivX 5's packed B-pictures,
 # which tests/material/avi_pack.py makes), and an MPEG-1 and a DVD's MPEG-2 programme stream
@@ -245,7 +271,7 @@ $FF -i plain.mkv -t 20 -c copy $HLS_VOD -hls_segment_filename hls_ts/seg%02d.ts 
 # shellcheck disable=SC2086
 $FF -i plain.mkv -t 20 -c copy $HLS_VOD -hls_flags single_file hls_single/index.m3u8
 # shellcheck disable=SC2086
-$FF -i plain.mkv -t 12 -map 0:v -map 0:a -c copy $HLS_VOD -hls_segment_type fmp4 \
+$FF -i plain.mkv -t 12 -map 0:v -map 0:a -c copy $FILM_FMP4 $HLS_VOD -hls_segment_type fmp4 \
 	-var_stream_map "v:0,agroup:sound a:0,agroup:sound,language:eng,default:yes" -master_pl_name master.m3u8 \
 	-hls_segment_filename "hls_fmp4/%v/seg%d.m4s" "hls_fmp4/%v/index.m3u8"
 hls_variant() # <drawer> <picture> <encoder options>
@@ -258,20 +284,22 @@ hls_variant() # <drawer> <picture> <encoder options>
 		-hls_segment_filename "hls_variants/$drawer/seg%d.ts" "hls_variants/$drawer/index.m3u8"
 	./pkcount "hls_variants/$drawer/index.m3u8" > "hls_variants/$drawer/index.m3u8.ffprobe"
 }
-hls_variant v360 640x360 -c:v libx264 -profile:v main -g 50 -b:v 600k
-hls_variant v720 1280x720 -c:v libx264 -profile:v main -g 50 -b:v 2M
+# shellcheck disable=SC2086
+hls_variant v360 640x360 $FILM_VIDEO -profile:v main -g 50 -b:v 600k
+# shellcheck disable=SC2086
+hls_variant v720 1280x720 $FILM_VIDEO -profile:v main -g 50 -b:v 2M
 hls_variant v2160 3840x2160 -c:v libx264 -preset ultrafast -profile:v high -g 50 -b:v 8M
 hls_variant v2160hdr 3840x2160 -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -x265-params log-level=error:keyint=50 -b:v 8M
 printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' \
-	'#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,FRAME-RATE=25.000,CODECS="avc1.4d401e,mp4a.40.2"' 'v360/index.m3u8' \
-	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,FRAME-RATE=25.000,CODECS="avc1.4d401f,mp4a.40.2"' 'v720/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,FRAME-RATE=25.000,CODECS="'"${FILM_CODECS% *}"',mp4a.40.2"' 'v360/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,FRAME-RATE=25.000,CODECS="'"${FILM_CODECS#* }"',mp4a.40.2"' 'v720/index.m3u8' \
 	'#EXT-X-STREAM-INF:BANDWIDTH=12000000,RESOLUTION=3840x2160,FRAME-RATE=25.000,CODECS="avc1.640033,mp4a.40.2"' 'v2160/index.m3u8' \
 	'#EXT-X-STREAM-INF:BANDWIDTH=16000000,RESOLUTION=3840x2160,FRAME-RATE=25.000,CODECS="hvc1.2.4.L153.B0,mp4a.40.2"' \
 	'v2160hdr/index.m3u8' > hls_variants/master.m3u8
 # a master that misleads: its first variant says 360p and names no codecs, and is the 4K H.264, which the VideoCore
 # refuses once it sees the stream; the player then opens the second, 720p
 printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' '#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=640x360' 'v2160/index.m3u8' \
-	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"' 'v720/index.m3u8' \
+	'#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="'"${FILM_CODECS#* }"',mp4a.40.2"' 'v720/index.m3u8' \
 	> hls_variants/misleading.m3u8
 hls_jump_part() # <name> <first second> <time of its first packet>
 {

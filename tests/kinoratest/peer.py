@@ -76,8 +76,10 @@ class NetServer:
 
     def ensure(self) -> str:
         """The server listening, started when it was not: what was done, in plain words."""
-        if listener(netserver.HTTP_PORT) is not None:
-            return f"netserver: already listening on {netserver.HTTP_PORT}"
+        left = listener(netserver.HTTP_PORT)
+        if left is not None:    # an earlier run's, which may serve the other set of films (h264 or h265)
+            powershell(f"Stop-Process -Id {left} -ErrorAction SilentlyContinue")
+            time.sleep(2)
         certificate, key = self.certificate()
         arguments = [windows_path(HERE / "netserver.py"), windows_path(self.material), windows_path(certificate),
                      windows_path(key)]

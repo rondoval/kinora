@@ -19,8 +19,9 @@ MATERIAL = ROOT / "build" / "training-material"
 STREAMS = ROOT / "build" / "pgo-streams"
 SOFTWARE_VIDEO = ("xvid.mkv", "xvid_qpel.mkv", "xvid_hd.mkv", "mpeg4.mp4", "divx3.mkv", "msmpeg4v2.mkv",
                   "mpeg2_576i.ts", "mpeg2_1080i.ts", "mpeg1.mkv", "h263.mkv", "flv1.mkv", "theora.mkv",
-                  "xvid.avi", "divx3.avi", "divx5_packed.avi", "mpeg1.mpg", "dvd.vob")
-FILMS = SOFTWARE_VIDEO + ("h264.mkv", "h265.mp4", "h264.ts")
+                  "xvid.avi", "divx3.avi", "divx5_packed.avi", "mpeg1.mpg", "dvd.vob",
+                  "h264_base.mp4", "h264_576i.ts", "h264.mkv", "h264.ts")
+FILMS = SOFTWARE_VIDEO + ("h265.mp4",)
 RADIO = ("radio.mp3", "radio.aac", "radio.ogg", "radio.opus", "radio.flac")   # the radio's demuxers, as files
 HLS = ("hls_ts", "hls_fmp4")    # drawers of HLS segments, each with its index.m3u8
 WITH_SOUND = ("xvid.mkv", "mpeg4.mp4", "mpeg2_576i.ts", "mpeg2_1080i.ts", "theora.mkv", "h264.mkv", "h265.mp4", "h264.ts",
@@ -89,7 +90,7 @@ def dump(device, library: str, functions: int, configuration: str) -> None:
 @pytest.mark.timeout(TIMEOUT_S)
 def test_video(device):
     """ffmpegvideo.codec: every film's video decoded, then its profile."""
-    each_file(device, SOFTWARE_VIDEO, lambda remote: run_ok(device, "C:FilmInfo", f"{remote} VIDEO"))
+    each_file(device, SOFTWARE_VIDEO, lambda remote: run_ok(device, "C:FilmInfo", f"{remote} VIDEO BACKEND ffmpegvideo.codec"))
     dump(device, "ffmpegvideo.codec", 16, "video")
 
 

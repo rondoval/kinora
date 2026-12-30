@@ -25,6 +25,7 @@ from emu68test.results import HarnessError  # noqa: E402
 from kinoratest.material import Material  # noqa: E402
 from kinoratest.peer import NetServer  # noqa: E402
 from kinoratest.player import Player, settings_for_tests  # noqa: E402
+from kinoratest.tools import VCC_H264, video_decoders  # noqa: E402
 
 
 class KinoraSuite(plugin.Suite):
@@ -47,6 +48,7 @@ INSTALLED = (
     # the video libraries Kinora ships, from their prefix in the build dir
     ("video-prefix/LIBS/videocodec.library", "LIBS:videocodec.library"),
     ("video-prefix/LIBS/videocodec/videocore.codec", "LIBS:videocodec/videocore.codec"),
+    ("video-prefix/LIBS/videocodec/pisp.codec", "LIBS:videocodec/pisp.codec"),
     ("video-prefix/LIBS/videocodec/rpivid.codec", "LIBS:videocodec/rpivid.codec"),
     ("video-prefix/C/VCInfo", "C:VCInfo"),
 )
@@ -103,13 +105,15 @@ def device(request, rundir, capture):
 @pytest.fixture(scope="session")
 def material(device) -> Material:
     """The test material: made on the host when missing, uploaded to the suite's RAM: drawer when first used."""
-    return Material(ROOT, device)
+    hardware_h264 = any(int(row["codec"]) == VCC_H264 and int(row["priority"]) > 0 for row in video_decoders(device))
+    return Material(ROOT, device, "h264" if hardware_h264 else "h265")
 
 
 @pytest.fixture(scope="session")
 def netserver(request, device, material) -> NetServer:
-    """The network tests' server on the PC (kinoratest/netserver.py), serving the test material; started when it is not
-    running, and stopped at the end if this session started it."""
+    """The network tests' server on the PC (kinoratest/netserver.py), serving this machine's set of the
+    test material: started afresh (one left by an earlier run is stopped: it may serve the other set), and stopped at
+    the end."""
     material.path("a.mkv")          # the material made first, when it is not there
     server = NetServer(material.dir, device.ami.host)
     plugin.session(request.config).report.header.append(server.ensure())
