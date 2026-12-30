@@ -110,13 +110,14 @@
 ; ---------------------------------------------------------------------------
 
 ; The video libraries talk to the VideoCore through vchiq.device, which comes
-; with the Emu68 driver stack; the player shows pictures through Picasso96 and
-; plays sound through AHI.  Films over the network need AmiSSL 6.1 or later,
-; HTTP too: getversion gives its master's version times 65536 plus revision,
-; 0 without it.
+; with the Emu68 driver stack.  A Pi 5 does without it, but the Installer cannot
+; tell the Pis apart, so the question says it.  The player shows pictures
+; through Picasso96 and plays sound through AHI.  Films over the network need
+; AmiSSL 6.1 or later, HTTP too: getversion gives its master's version times
+; 65536 plus revision, 0 without it.
 (set #missing "")
 (if (NOT (exists "DEVS:vchiq.device" (noreq)))
-    (set #missing (cat #missing "* vchiq.device, from the Emu68 driver stack\n"))
+    (set #missing (cat #missing "* vchiq.device, from the Emu68 driver stack\n  (not needed on a Pi 5)\n"))
 )
 (if (NOT (exists "LIBS:Picasso96API.library" (noreq)))
     (set #missing (cat #missing "* Picasso96\n"))
@@ -132,18 +133,19 @@
             (askbool
                 (prompt
                     (cat
-                        "Kinora plays nothing without these, which\n"
-                        "were not found on this system:\n\n"
+                        "Kinora needs these, which were not found\n"
+                        "on this system:\n\n"
                         #missing
                         "\nInstall Kinora anyway?"
                     )
                 )
                 (help
                     (cat
-                        "The video libraries in this archive decode\n"
-                        "on the Pi's VideoCore, which they reach\n"
-                        "through vchiq.device: install it with the\n"
-                        "Emu68 driver stack's Install script.  Kinora\n"
+                        "On a Pi 3, Pi 4 or CM4 the video libraries in\n"
+                        "this archive reach the Pi's VideoCore through\n"
+                        "vchiq.device: install it with the Emu68\n"
+                        "driver stack's Install script.  A Pi 5 does\n"
+                        "not use it: carry on without it.  Kinora\n"
                         "shows the picture through Picasso96 and plays\n"
                         "the sound through AHI, and opens films over\n"
                         "the network through AmiSSL.  Everything can\n"
@@ -182,11 +184,12 @@
             (help
                 (cat
                     "The video libraries decode video and pictures\n"
-                    "on the Pi's VideoCore for every program that\n"
+                    "on the Pi's hardware for every program that\n"
                     "uses them: videocodec.library, its codec\n"
-                    "drivers (H.264 and pictures, and H.265 on a\n"
-                    "Pi 4 or CM4; MPEG-1, MPEG-2, MPEG-4, DivX 3,\n"
-                    "H.263 and Theora on the 68k) and VCInfo,\n"
+                    "drivers (H.264 and pictures, but not on a\n"
+                    "Pi 5; H.265 on a Pi 4, CM4 or Pi 5; MPEG-1,\n"
+                    "MPEG-2, MPEG-4, DivX 3, H.263, Theora and\n"
+                    "small H.264 films on the 68k) and VCInfo,\n"
                     "which checks them.\n"
                     "Kinora needs them; they can be installed\n"
                     "without it.\n\n"
@@ -194,7 +197,8 @@
                     "about 2 megapixels and more on the VideoCore\n"
                     "for every program that loads pictures through\n"
                     "datatypes.  VCGrab records the screen to a\n"
-                    "film file.  FilmInfo says what a film holds\n"
+                    "film file.  Neither works on a Pi 5.\n"
+                    "FilmInfo says what a film holds\n"
                     "and how its sound and picture decode.\n\n"
                     @askoptions-help
                 )

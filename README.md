@@ -1,10 +1,11 @@
 # Kinora
 
-A film player for AmigaOS 3.2 on a PiStorm with a Raspberry Pi 4 or CM4 under Emu68, in the
-style of Media Player Classic: one window, the picture above simple playback controls,
-everything else in the menus. The Pi's VideoCore decodes H.264 and H.265, the 68k the older
-codecs; the sound plays through AHI, and text subtitles are drawn into the picture. Films play
-in the window or full screen.
+A film player for AmigaOS 3.2 on a PiStorm with a Raspberry Pi 4, CM4 or Pi 5 under Emu68, in
+the style of Media Player Classic: one window, the picture above simple playback controls,
+everything else in the menus. The Pi's video hardware decodes H.264 and H.265, the 68k the
+older codecs; the sound plays through AHI, and text subtitles are drawn into the picture.
+Films play in the window or full screen, from a disk or over the network. What a Pi 5 plays
+differs from the others: see [What it plays](#what-it-plays).
 
 ## Installing
 
@@ -21,10 +22,10 @@ open.
 | `demuxer.library`, `audiocodec.library` | `LIBS:` |
 | `ffmpegaudio.codec` | `LIBS:audiocodec/` |
 | the video libraries: `videocodec.library` | `LIBS:` |
-| `videocore.codec` (H.264, pictures), `rpivid.codec` (H.265), `pisp.codec` (a Pi 5: H.265's pictures to RGB), `ffmpegvideo.codec` (the older codecs; on a Pi 5 also H.264 at standard definition) | `LIBS:videocodec/` |
+| their codec drivers: `videocore.codec`, `rpivid.codec`, `pisp.codec`, `ffmpegvideo.codec` | `LIBS:videocodec/` |
 | `VCInfo`, which checks the video libraries | `C:` |
-| `vcjpeg.datatype`, JPEG pictures decoded on the VideoCore | `SYS:Classes/DataTypes/` and `SYS:Storage/DataTypes/`, if wanted |
-| `VCGrab`, a screen recorder | `SYS:Tools/Commodities/`, if wanted |
+| `vcjpeg.datatype`, faster JPEG pictures in every program (not on a Pi 5) | `SYS:Classes/DataTypes/` and `SYS:Storage/DataTypes/`, if wanted |
+| `VCGrab`, a screen recorder (not on a Pi 5) | `SYS:Tools/Commodities/`, if wanted |
 | `FilmInfo`, which says what a film holds | `C:`, if wanted |
 
 The video libraries can also be installed alone, for other programs that use them. Files
@@ -34,38 +35,49 @@ one. To remove Kinora, delete its drawer, the files above and the `AddDataTypes`
 
 ## What it needs
 
-- AmigaOS 3.2 on a PiStorm with a Raspberry Pi 4 or CM4 under Emu68. A Pi 3 has no H.265
-  decoder and is untested.
-- Emu68 1.1 built from its `1_1_wip` branch on 23 October 2026 or later (commit `7384501`), or
-  a release after that. Older builds get one kind of multiplication wrong, and several of the
-  sound decoders then fail to open: films play without sound.
-- `vchiq.device`, the link to the Pi's VideoCore, from the
-  [Emu68 driver stack](https://github.com/rondoval/emu68-driver-stack) (a part of its Install
-  script).
-- Picasso96 with VideoCore.card.
+| | Pi 4, CM4 | Pi 5 |
+|---|---|---|
+| **Emu68** | 26.0 or newer | newer than 26.0, with `mailbox.resource` 1.3 and the `guest-ranges` property in its device tree |
+| **`vchiq.device`** | needed | not needed |
+| **`dtoverlay=cma`** in `config.txt` | needed | not needed |
+| **`dtoverlay=videocore,mem=32`** in `config.txt` | for full screen | for full screen |
+
+A Pi 3 needs what a Pi 4 does. It is untested. On every Pi:
+
+- AmigaOS 3.2.
+- Picasso96 with Emu68's graphics card driver.
 - AHI.
-- AmiSSL 6.1 or later ([AmiSSL](https://github.com/jens-maus/amissl), also on Aminet) and a
-  TCP/IP stack, for films over the network; plain HTTP needs AmiSSL too.
+- For films over the network, a TCP/IP stack and AmiSSL 6.1 or later
+  ([AmiSSL](https://github.com/jens-maus/amissl), also on Aminet), for plain HTTP too.
 
-For full screen, give the graphics card 32 MB with this line in `config.txt` on the Pi's boot
-partition, then restart the Pi (Ctrl-Amiga-Amiga, or off and on):
+`vchiq.device` is the link to the Pi's VideoCore. The Install script of the
+[Emu68 driver stack](https://github.com/rondoval/emu68-driver-stack) installs it. `config.txt`
+is on the Pi's boot partition: restart the Pi after a change (Ctrl-Amiga-Amiga, or off and on).
 
-```
-dtoverlay=videocore,mem=32
-```
-
-Full screen keeps four pictures in the card's memory. Emu68's default of 16 MB has room for
-one at 1080p, and full screen then plays less smoothly than the window.
+Full screen keeps four pictures in the graphics card's memory, for which it needs the 32 MB.
+Emu68's default of 16 MB has room for one at 1080p, and full screen then plays less smoothly
+than the window.
 
 ## What it plays
 
 | | Supported |
 |---|---|
 | Containers | Matroska and WebM (`.mkv`, `.webm`); MP4 and QuickTime (`.mp4`, `.m4v`, `.mov`); MPEG transport streams (`.ts`, `.m2ts`); MPEG programme streams, as VCDs and DVDs hold them (`.mpg`, `.mpeg`, `.vob`); AVI (`.avi`, `.divx`); MPEG-1 and MPEG-2 video alone (`.m1v`, `.m2v`); sound files: MP3 (`.mp3`), AAC (`.aac`), Ogg Vorbis and Opus (`.ogg`, `.oga`, `.opus`), FLAC (`.flac`) |
-| Video | H.264 up to 1080p on a Pi 3, Pi 4 or CM4; on a Pi 5, which has no H.264 decoder, up to 720×576, decoded by the 68k; H.265 (HEVC) on a Pi 4, CM4 or Pi 5, 8-bit and 10-bit, up to 4K; on the 68k: MPEG-1, MPEG-2, MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263, Theora |
+| Video | H.264 and H.265, by the Pi (next table); MPEG-1, MPEG-2, MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263 and Theora on the 68k |
 | Audio | AAC (LC, HE, HE v2, also as LATM in transport streams); AC-3; E-AC-3; DTS; Dolby TrueHD; MP3; MP2; Opus; Vorbis; FLAC; PCM (8, 16, 24 and 32 bit, 32-bit float); a DVD's LPCM; IMA and Microsoft ADPCM; A-law and µ-law |
 | Subtitles | SubRip, ASS/SSA and MP4 timed text inside the film; a SubRip file (`.srt`) beside it or opened by hand |
 | Playlists | `.pls`, `.m3u` and `.m3u8` files and addresses: their films and addresses go into the playlist, under the names the list gives them |
+
+What depends on the Pi:
+
+| | Pi 4, CM4 | Pi 5 | Pi 3 (untested) |
+|---|---|---|---|
+| H.264, 8-bit | up to 1080p | up to 720×576, on the 68k | up to 1080p |
+| H.265, 8-bit and 10-bit | up to 4K (4096×2304) | up to 4K (4096×2304) | no |
+| Full screen | 16, 24 and 32 bits | 24 and 32 bits | 16, 24 and 32 bits |
+
+10-bit films are shown at 8 bits, and HDR ones look pale, as their wide colours are not
+converted. On a Pi 4 or CM4 a 10-bit 4K film may not reach its full rate.
 
 Films also play over the network, from an `http://` or `https://` address (a film file on a
 server or a NAS): Project > Open URL... (U with the right Amiga key). A user and password in
@@ -81,15 +93,20 @@ list) puts its entries in the playlist under the names the list gives them, and 
 plays; pick another in the playlist window. The playlist holds 256 films.
 
 HLS streams (an `.m3u8` address: broadcasters, IPTV, cameras) play too, recorded or live. Of
-the pictures sizes a stream offers, Kinora plays the best one the Pi decodes that is no larger
-than the full screen's mode; View > Statistics says which.
+the picture sizes a stream offers, Kinora plays the best one your machine decodes that is no
+larger than the full screen's mode; View > Statistics says which.
 
-Not played: other video codecs (VP8, VP9, AV1, VC-1), 10-bit H.264, H.264 above 1080p,
-picture subtitles (Blu-ray PGS, DVD VobSub,
-DVB), a DVD's menus (its `.vob` files play one at a time), and, over the network, encrypted
-HLS streams, DASH and RTSP. H.264 with B-pictures in AVI, which is rare, comes out of order.
+Not played:
 
-The codecs the 68k decodes take much of the processor: films of DVD size keep up, larger ones
+- other video codecs (VP8, VP9, AV1, VC-1), 10-bit H.264, and H.264 above the sizes in the
+  table;
+- picture subtitles (Blu-ray PGS, DVD VobSub, DVB);
+- a DVD's menus: its `.vob` files play one at a time;
+- over the network, encrypted HLS streams, DASH and RTSP.
+
+H.264 with B-pictures in AVI, which is rare, comes out of order.
+
+What the 68k decodes takes much of the processor: films of DVD size keep up, larger ones
 may not. Then Kinora skips pictures and the sound goes on. Interlaced video (from television
 and DVDs) is shown combed.
 
@@ -110,23 +127,24 @@ there, the film plays on in silence.
 
 Start Kinora from its icon, or from a shell with films to play: `Kinora film.mkv other.mp4`.
 Drop films on the window or on the icon, or open them from the Project menu; Project > Open
-recent plays one of the last five films, a TV channel from a channel list under its name. Project > Close empties the player and keeps the
-playlist. Project > About... (? with the right Amiga key) says Kinora's version and its
-libraries'.
+recent plays one of the last five films, a TV channel from a channel list under its name.
+Project > Close empties the player and keeps the playlist. Project > About... (? with the
+right Amiga key) says Kinora's version and its libraries'.
 
 A recent film closed on its way keeps its place: opened again, Kinora asks whether to go on
 from there or start it from the beginning. A film that played to its end, or was closed in its
 first or last ten seconds, starts from the beginning without asking.
 
 The playlist window (Playlist > Show the playlist..., or L) lists the films, by the names
-their playlist gives them where it does, the one playing marked. A double click or Return plays a film, Del takes it out, Up and Down move it, and
-icons dropped on the window join the list. Taken out, the film playing plays on.
+their playlist gives them where it does, the one playing marked. A double click or Return
+plays a film, Del takes it out, Up and Down move it, and icons dropped on the window join the
+list. Taken out, the film playing plays on.
 
 | Key | Does |
 |---|---|
 | Space, or a click on the picture in the window | play, pause |
 | A double click on the picture | full screen and back |
-| Cursor left, right | about ten seconds back, on: to the key frame there, so the picture comes back at once |
+| Cursor left, right | about ten seconds back, on |
 | F | full screen and back; Esc leaves it |
 | A, S | the next audio track, the next subtitle track |
 | PgUp, PgDn | the playlist's film before, the next one |
@@ -138,8 +156,12 @@ In full screen the controls come up along the screen's foot when the pointer mov
 pointer itself shows only while the film is paused (Space), since the picture flips under it
 while it plays. The full screen takes the Workbench's screen mode, or one chosen in the
 settings: a 50 Hz mode shows films of 25 pictures a second smoothly, and a smaller mode leaves
-fewer pixels to fill. Moving in a film lands on the key frame before the place asked for,
-which can be some seconds early.
+fewer pixels to fill.
+
+The slider, Jump to time and the chapters go to the time you ask for. Kinora first decodes the
+pictures from the key frame before it, so the picture can take a moment to come back. The
+cursor keys go to a key frame, which can be some seconds off, and their picture is there at
+once.
 
 A film over the network is read ahead by ten seconds (the settings change it). The status line
 says "Opening" while it opens, and "Buffering" with how far, when the network falls behind:
@@ -182,9 +204,15 @@ on.
 The key I shows what is playing, which codec drivers decode it, and whether it keeps up; for a
 film over the network also the server and, over HTTPS, the TLS version. When the machine
 cannot decode a film fast enough, its Pictures line says how many pictures came too late from
-the decoder, what Kinora leaves out, and how often it jumped to the next key frame to catch up. The ARexx command
-`STATISTICS` answers the same and more (the server's address, the protocol, the TLS cipher),
-for a report of a film that does not play as it should.
+the decoder, what Kinora leaves out, and how often it jumped to the next key frame to catch
+up. The ARexx command `STATISTICS` answers the same and more (the server's address, the
+protocol, the TLS cipher), for a report of a film that does not play as it should.
+
+On a Pi 5 an H.264 film larger than 720×576 does not open. Convert it to H.265 on a PC:
+
+```sh
+ffmpeg -i film.mp4 -c:v libx265 -pix_fmt yuv420p -c:a copy film-h265.mp4
+```
 
 If you use Executive, it moves programs' priorities by how much they use the processor, and in
 full screen that costs Kinora pictures. To keep Kinora's own priorities, add this line to
@@ -198,7 +226,9 @@ ExecutivePrefs makes the same entry: on its Tasks page a new one of type TASK, n
 `Kinora*`, its action NOSCHEDULE and its priority left empty.
 
 `VCInfo` checks the video libraries and says what to fix; `VCInfo CODECS` lists what they
-decode. When the VideoCore does not answer, it sends you to the driver stack's `VCHIQInfo`.
+decode. A codec driver without codecs is one this Pi has no hardware for, as `videocore.codec`
+on a Pi 5. When the VideoCore does not answer, `VCInfo` sends you to the driver stack's
+`VCHIQInfo`.
 
 `FilmInfo` tells what the libraries make of a film:
 
@@ -273,12 +303,15 @@ DejaVu Sans comes with its own licence
 ([dist/fonts/DejaVuSans.license.txt](dist/fonts/DejaVuSans.license.txt)).
 
 The video libraries are repositories of their own, built from the submodules
-`external/videocodec-library` and `external/rpivid-codec`: `videocodec.library`,
-`videocore.codec`, `pisp.codec`, `vcjpeg.datatype`, `VCInfo` and `VCGrab` are under the BSD 3-Clause License
-([videocodec-library](https://github.com/rondoval/videocodec-library); `pisp.codec` holds code
-from Raspberry Pi's libpisp, under the BSD 2-Clause License), `rpivid.codec` under
-the GNU General Public License, version 2, with code from Linux's HEVC driver
-([rpivid-codec](https://github.com/rondoval/rpivid-codec)).
+`external/videocodec-library` and `external/rpivid-codec`:
+
+- `videocodec.library`, `videocore.codec`, `pisp.codec`, `vcjpeg.datatype`, `VCInfo` and
+  `VCGrab` are under the BSD 3-Clause License
+  ([videocodec-library](https://github.com/rondoval/videocodec-library)). They hold code from
+  Broadcom's userland and libvpx, under the same licence, and from Raspberry Pi's libpisp,
+  under the BSD 2-Clause License.
+- `rpivid.codec` is under the GNU General Public License, version 2, with code from Linux's
+  HEVC driver ([rpivid-codec](https://github.com/rondoval/rpivid-codec)).
 
 The archive holds all of these in its drawer `Licenses`, and the headers for programs that use
 the libraries in `Developer/include`.

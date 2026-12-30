@@ -1,12 +1,12 @@
 Kinora @PACKAGE_VERSION@
 ==========
-@BUILD_NOTICE@A film player for AmigaOS 3.2 on a PiStorm with a Raspberry Pi 4 or CM4
-under Emu68, in the style of Media Player Classic: one window, the picture
-above simple playback controls, everything else in the menus. The Pi's
-VideoCore decodes H.264 and H.265, the 68k the older codecs; the sound plays
-through AHI, and text subtitles are drawn into the picture. Films play in the
-window or full screen, from a disk or over the network, internet radio and
-HLS streams too.
+@BUILD_NOTICE@A film player for AmigaOS 3.2 on a PiStorm with a Raspberry Pi 4, CM4 or
+Pi 5 under Emu68, in the style of Media Player Classic: one window, the
+picture above simple playback controls, everything else in the menus. The
+Pi's video hardware decodes H.264 and H.265, the 68k the older codecs; the
+sound plays through AHI, and text subtitles are drawn into the picture. Films
+play in the window or full screen, from a disk or over the network, internet
+radio and HLS streams too.
 
 
 INSTALLING
@@ -23,14 +23,17 @@ parts later; until then films do not open.
   ffmpegaudio.codec             LIBS:audiocodec/
   the video libraries:
     videocodec.library          LIBS:
-    videocore.codec             LIBS:videocodec/ (H.264, pictures)
-    pisp.codec                  LIBS:videocodec/ (a Pi 5: H.265's pictures to RGB)
-    rpivid.codec                LIBS:videocodec/ (H.265)
-    ffmpegvideo.codec           LIBS:videocodec/ (the older codecs; a Pi 5: H.264)
+    videocore.codec             LIBS:videocodec/ (Pi 3, Pi 4, CM4: H.264)
+    rpivid.codec                LIBS:videocodec/ (Pi 4, CM4, Pi 5: H.265)
+    pisp.codec                  LIBS:videocodec/ (Pi 5: shows H.265)
+    ffmpegvideo.codec           LIBS:videocodec/ (the codecs the 68k decodes)
     VCInfo                      C:
   vcjpeg.datatype (if wanted)   SYS:Classes/DataTypes/, SYS:Storage/DataTypes/
   VCGrab (if wanted)            SYS:Tools/Commodities/
   FilmInfo (if wanted)          C:
+
+vcjpeg.datatype and VCGrab need the VideoCore's codecs, which a Pi 5 does not
+have: they do nothing there.
 
 The video libraries can also be installed alone, for other programs that use
 them. Files already there are updated; the script asks before it replaces a
@@ -43,26 +46,37 @@ in S:User-Startup. Its settings are in ENVARC:Kinora.prefs.
 WHAT IT NEEDS
 -------------
 
-  * AmigaOS 3.2 on a PiStorm with a Raspberry Pi 4 or CM4 under Emu68.
-    A Pi 3 has no H.265 decoder and is untested.
-  * Emu68 1.1 built from its 1_1_wip branch on 23 October 2026 or later
-    (commit 7384501), or a release after that. Older builds get one kind of
-    multiplication wrong, and several of the sound decoders then fail to
-    open: films play without sound.
+On a Pi 4 or CM4 (a Pi 3 needs the same, and is untested):
+
+  * Emu68 26.0 or newer.
   * vchiq.device, the link to the Pi's VideoCore, from the Emu68 driver
     stack (a part of its Install script):
     https://github.com/rondoval/emu68-driver-stack
-  * Picasso96 with VideoCore.card.
+  * This line in config.txt on the Pi's boot partition, for vchiq.device:
+
+      dtoverlay=cma
+
+On a Pi 5:
+
+  * An Emu68 newer than 26.0, with mailbox.resource 1.3 and the guest-ranges
+    property in its device tree. vchiq.device and the line above are not
+    needed.
+
+On every Pi:
+
+  * AmigaOS 3.2.
+  * Picasso96 with Emu68's graphics card driver.
   * AHI.
   * For films over the network: a TCP/IP stack, and AmiSSL 6.1 or later
     (https://github.com/jens-maus/amissl, also on Aminet), for plain HTTP
     too.
 
-For full screen, give the graphics card 32 MB with this line in config.txt
-on the Pi's boot partition, then restart the Pi (Ctrl-Amiga-Amiga, or off
-and on):
+For full screen, give the graphics card 32 MB with this line in config.txt:
 
   dtoverlay=videocore,mem=32
+
+Restart the Pi after a change to config.txt (Ctrl-Amiga-Amiga, or off and
+on).
 
 Full screen keeps four pictures in the card's memory. Emu68's default of
 16 MB has room for one at 1080p, and full screen then plays less smoothly than
@@ -77,9 +91,9 @@ WHAT IT PLAYS
                programme streams, as VCDs and DVDs hold them (.mpg, .mpeg,
                .vob); AVI (.avi, .divx); MPEG-1 and MPEG-2 video alone
                (.m1v, .m2v)
-  Video        H.264 (on a Pi 5 up to 720x576, decoded by the 68k); H.265
-               (HEVC) on a Pi 4, CM4 or Pi 5; on the 68k: MPEG-1, MPEG-2,
-               MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263, Theora
+  Video        H.264 and H.265 (HEVC), by the Pi (below); on the 68k:
+               MPEG-1, MPEG-2, MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263,
+               Theora
   Audio        AAC (LC, HE, HE v2, also as LATM in transport streams); AC-3;
                E-AC-3; DTS; Dolby TrueHD; MP3; MP2; Opus; Vorbis; FLAC; PCM
                (8, 16, 24 and 32 bit, 32-bit float); a DVD's LPCM; IMA and
@@ -93,13 +107,25 @@ WHAT IT PLAYS
                SHOUTcast, and the .pls and .m3u links stations give), HLS
                streams (.m3u8), recorded and live
 
-Not played: other video codecs (VP8, VP9, AV1, VC-1), picture subtitles
-(Blu-ray PGS, DVD VobSub, DVB), a DVD's menus (its .vob files play one at a
-time), and, over the network, encrypted HLS, DASH and RTSP. H.264 with
-B-pictures in AVI, which is rare, comes out of order.
+What depends on the Pi:
 
-The codecs the 68k decodes take much of the processor: films of DVD size keep
-up, larger ones may not. Then Kinora skips pictures and the sound goes on.
+                       Pi 4, CM4          Pi 5               Pi 3 (untested)
+  H.264, 8-bit         up to 1080p        up to 720x576,     up to 1080p
+                                          on the 68k
+  H.265, 8 and 10-bit  up to 4096x2304    up to 4096x2304    no
+  Full screen          16, 24, 32 bits    24, 32 bits        16, 24, 32 bits
+
+10-bit films are shown at 8 bits, and HDR ones look pale. On a Pi 4 or CM4 a
+10-bit 4K film may not reach its full rate.
+
+Not played: other video codecs (VP8, VP9, AV1, VC-1), 10-bit H.264, H.264
+above the sizes in the table, picture subtitles (Blu-ray PGS, DVD VobSub,
+DVB), a DVD's menus (its .vob files play one at a time), and, over the
+network, encrypted HLS, DASH and RTSP. H.264 with B-pictures in AVI, which is
+rare, comes out of order.
+
+What the 68k decodes takes much of the processor: films of DVD size keep up,
+larger ones may not. Then Kinora skips pictures and the sound goes on.
 Interlaced video (from television and DVDs) is shown combed.
 
 Sound with more than two channels is mixed down to stereo unless the AHI
@@ -133,7 +159,7 @@ behind, the status line says "Buffering" and the picture stands until three
 seconds are read ahead again. A stream with no end shows "live" for its length
 and cannot be moved in. Internet radio plays the same way: open a station's
 address or its .pls or .m3u link. The window's title then shows the station
-and the song playing. An HLS stream plays at the best picture size the Pi
+and the song playing. An HLS stream plays at the best picture size the machine
 decodes that is no larger than the full screen; the statistics say which.
 
 The playlist window (Playlist > Show the playlist..., or L) lists the films, the
@@ -143,7 +169,7 @@ the film playing plays on.
 
   Space, or a click on the picture     play, pause
   A double click on the picture        full screen and back
-  Cursor left, right                   ten seconds back, on
+  Cursor left, right                   about ten seconds back, on
   F                                    full screen and back; Esc leaves it
   A, S                                 the next audio track, subtitle track
   PgUp, PgDn                           the playlist's film before, the next
@@ -156,8 +182,12 @@ moves; the pointer itself shows only while the film is paused (Space), since
 the picture flips under it while it plays. The full screen takes the
 Workbench's screen mode, or one chosen in the settings: a 50 Hz mode shows
 films of 25 pictures a second smoothly, and a smaller mode leaves fewer pixels
-to fill. Moving in a film lands on the key frame before the place asked for,
-which can be some seconds early.
+to fill.
+
+The slider, Jump to time and the chapters go to the time you ask for. Kinora
+first decodes the pictures from the key frame before it, so the picture can
+take a moment to come back. The cursor keys go to a key frame, which can be
+some seconds off, and their picture is there at once.
 
 Subtitles come from the film or from a .srt file of the same name beside it.
 They are drawn with DejaVu Sans, which has Latin, Greek and Cyrillic letters;
@@ -219,8 +249,9 @@ VCInfo checks the video libraries and says what to fix:
   VCInfo                the setup, each part OK or what to do
   VCInfo CODECS         what the codec drivers decode, encode and convert
 
-When the VideoCore does not answer, it sends you to the driver stack's
-VCHIQInfo.
+A codec driver without codecs is one this Pi has no hardware for, as
+videocore.codec on a Pi 5. When the VideoCore does not answer, VCInfo sends
+you to the driver stack's VCHIQInfo.
 
 FilmInfo tells what the libraries make of a film:
 
@@ -311,10 +342,11 @@ FreeType Project (www.freetype.org). All rights reserved.
 The font DejaVu Sans comes with its own licence (Licenses/DejaVuSans).
 
 videocodec.library, videocore.codec, pisp.codec, vcjpeg.datatype, VCInfo and
-VCGrab are under the BSD 3-Clause License (Licenses/videocodec-library);
-pisp.codec holds code from Raspberry Pi's libpisp, under the BSD 2-Clause
-License (Licenses/videocodec-library.NOTICE). VCGrab's Matroska writer is
-BSD 3-Clause too (Licenses/mkv-writer). rpivid.codec, a program of its own,
+VCGrab are under the BSD 3-Clause License (Licenses/videocodec-library). They
+hold code from Broadcom's userland and libvpx, under the same licence, and
+from Raspberry Pi's libpisp, under the BSD 2-Clause License
+(Licenses/videocodec-library.NOTICE). VCGrab's Matroska writer is BSD 3-Clause
+too (Licenses/mkv-writer). rpivid.codec, a program of its own,
 is under the GNU General Public License, version 2 (Licenses/rpivid-codec),
 with code from Linux's HEVC driver (Licenses/rpivid-codec.NOTICE); its source
 is at https://github.com/rondoval/rpivid-codec.

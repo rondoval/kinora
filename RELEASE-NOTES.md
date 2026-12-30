@@ -1,10 +1,24 @@
 # Release notes - Kinora 0.4
 
-- **Kinora takes the Raspberry Pi's addresses from the device tree** instead of having them
-  built in: the clock, the H.265 block, and which memory the VideoCore reaches. So it goes on
-  working with an Emu68 that lays the machine out in another way.
-- The video libraries are `videocodec-library` 0.9 and `rpivid-codec` 0.8; what they play is
-  unchanged.
+- **Films show their picture on a Raspberry Pi 5.** H.265 plays up to 4K on the Pi's hardware.
+  H.264 plays up to 720×576, decoded by the 68k, as the Pi 5 has no decoder for it; larger
+  H.264 films do not open. The older codecs play as on the other Pis.
+- **What a Pi 5 needs:** an Emu68 newer than 26.0 (README, "What it needs"), and a mode of 24 or
+  32 bits for full screen. It needs no `vchiq.device`, and the Installer now says so.
+  `vcjpeg.datatype` and `VCGrab` do nothing there.
+- **10-bit H.265 films larger than 1080p play on a Pi 4 or CM4,** up to 4096×2304. A 10-bit 4K
+  film may not reach its full rate.
+- **Films in BT.2020 colours** (most 4K and HDR films) are converted with the right matrix.
+  They still look pale, as their wide colours and HDR curve are not converted.
+- **An Emu68 that is too old no longer crashes the Amiga** when a film opens: Kinora says that
+  the film does not play. Emu68 1.1.0-beta.1 is one of those.
+- **An H.265 film no longer risks a frozen Amiga** when the Pi's firmware does not answer: it
+  fails to open.
+- **Kinora takes the Raspberry Pi's addresses from the device tree,** so it goes on working with
+  an Emu68 that lays the machine out in another way.
+- **The README and the ReadMe** say what plays on which Pi and what each one needs.
+- The video libraries are `videocodec-library` 0.9 and `rpivid-codec` 0.8. Programs of your own
+  that use them: see their release notes.
 
 
 # Release notes - Kinora 0.3
