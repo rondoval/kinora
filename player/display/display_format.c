@@ -22,6 +22,9 @@ struct pixel_format
 static const struct pixel_format pixel_formats[] = {
     {RGBFB_R5G6B5PC, VCF_RGB16, 2}, {RGBFB_B8G8R8A8, VCF_BGRA32, 4}, {RGBFB_R8G8B8A8, VCF_RGBA32, 4},
     {RGBFB_R8G8B8, VCF_RGB24, 3},   {RGBFB_B8G8R8, VCF_BGR24, 3},
+    /* the same bytes, the fourth not written: what a converter without an alpha makes (the Pi 5's on a BCM2712 C0).
+       After the two above, so a converter that writes both is asked for the one with the alpha */
+    {RGBFB_B8G8R8A8, VCF_BGRX32, 4}, {RGBFB_R8G8B8A8, VCF_RGBX32, 4},
 };
 
 /**
@@ -87,14 +90,34 @@ BOOL display_mode_usable(ULONG mode)
  *
  * Return: the first that is the screen's own when the mask holds one; else, unless @exact, the first the mask holds; else VCF_Unknown.
  */
-static ULONG format_pick(ULONG mask, ULONG wanted, BOOL exact)
+static ULONG format_pick(ULONG mask, RGBFTYPE p96, BOOL exact)
 {
-	if (wanted != VCF_Unknown && (mask & VCF_MASK(wanted)) != 0)
-		return wanted;
+	for (ULONG i = 0; i < ARRAY_COUNT(pixel_formats); i++)
+		if (pixel_formats[i].p96 == p96 && (mask & VCF_MASK(pixel_formats[i].format)) != 0)
+			return pixel_formats[i].format;
 	for (ULONG i = 0; !exact && i < ARRAY_COUNT(pixel_formats); i++)
 		if ((mask & VCF_MASK(pixel_formats[i].format)) != 0)
 			return pixel_formats[i].format;
 	return VCF_Unknown;
+}
+
+/**
+ * row_format() - The format to ask one decoder row for.
+ * @row:    the row
+ * @wanted: the bitmap's own format
+ * @exact:  only a format that is the bitmap's own will do
+ *
+ * Return: the bitmap's own when the decoder or the converter behind it writes it; else, unless @exact, one the
+ * decoder writes itself before one the converter adds; VCF_Unknown for none.
+ */
+static ULONG row_format(const struct VCCodecInfo *row, RGBFTYPE wanted, BOOL exact)
+{
+	ULONG chained = VC_HAS_FIELD(row->Size, struct VCCodecInfo, ChainOutputFormats) ? row->ChainOutputFormats : 0;
+	ULONG any = format_pick(row->OutputFormats | chained, wanted, exact);
+	ULONG own = format_pick(row->OutputFormats, wanted, exact);
+	if (any != VCF_Unknown && format_to_p96(any) == wanted)
+		return any;
+	return own != VCF_Unknown ? own : any;
 }
 
 /**
@@ -113,19 +136,15 @@ ULONG display_choose_format(const struct display *display, ULONG codec)
 {
 	BOOL exact = display->place.screen != NULL;
 	struct BitMap *bitmap = exact ? display->place.screen->RastPort.BitMap : display->place.window->RPort->BitMap;
-	ULONG wanted = format_from_p96((RGBFTYPE)p96GetBitMapAttr(bitmap, P96BMA_RGBFORMAT));
+	RGBFTYPE wanted = (RGBFTYPE)p96GetBitMapAttr(bitmap, P96BMA_RGBFORMAT);
 	struct VCCodecInfo row = {.Size = sizeof(row)};
 	for (ULONG index = 0; VC_QueryCodec(index, &row) == 0; index++, row.Size = sizeof(row))
 	{
 		if (row.Codec != codec || row.Kind != VCK_Decoder || (row.Flags & VCCF_Session) == 0)
 			continue;
-		ULONG chained = VC_HAS_FIELD(row.Size, struct VCCodecInfo, ChainOutputFormats) ? row.ChainOutputFormats : 0;
-		ULONG any = format_pick(row.OutputFormats | chained, wanted, exact);
-		ULONG own = format_pick(row.OutputFormats, wanted, exact);
-		if (any == wanted || own == VCF_Unknown)
-			own = any;
-		if (own != VCF_Unknown)
-			return own;
+		ULONG format = row_format(&row, wanted, exact);
+		if (format != VCF_Unknown)
+			return format;
 	}
 	return VCF_Unknown;
 }
