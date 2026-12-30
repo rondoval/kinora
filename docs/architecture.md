@@ -24,9 +24,10 @@ paths; the source files say the rest. What a user sees is in the [README](../REA
   its own too; of a master playlist's variants the one that fits the screen and the decoders
   (4.2).
 - **Video:** H.264 and H.265, decoded by the Pi's hardware. What the hardware does not decode
-  is refused with a plain message, not shown wrongly: 10-bit H.264, H.264 above 1080p, and
-  10-bit H.265 above 1080p. 10-bit H.265 up to 1080p plays, without tone mapping, so HDR
-  material looks washed out. MPEG-1, MPEG-2, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 (DivX 3),
+  is refused with a plain message, not shown wrongly: 10-bit H.264 and H.264 above 1080p.
+  10-bit H.265 plays, up to 4K, without tone mapping, so HDR
+  material looks washed out; on a Pi 4 the 68k narrows each of its pictures to 8 bits, which a 4K
+  film's rate may not survive. MPEG-1, MPEG-2, MPEG-4 Part 2 (Xvid, DivX), MS-MPEG4 (DivX 3),
   H.263 and Theora are decoded by FFmpeg on the 68k (section 14), up to 1920×1088; standard
   definition keeps up, larger pictures as far as the CPU allows. Interlaced pictures are
   shown as they are, combed.
@@ -240,7 +241,7 @@ Sizes and costs, measured on the CM4:
 |---|---|
 | `demuxer.library` | 1.36 MB with AVI and programme streams (868 KB as `--enable-small` built it, before them; 1.76 MB at -O3 without a profile) |
 | `ffmpegaudio.codec` | 1.53 MB with ADPCM, A-law, µ-law and LPCM (1074 KB as `--enable-small` built it, before them), 1.6 MB of zeroed memory |
-| `ffmpegvideo.codec` | 0.92 MB (1.04 MB at -O3 without a profile) |
+| `ffmpegvideo.codec` | 2.1 MB with H.264 (0.92 MB before it; 1.04 MB at -O3 without a profile) |
 | In each | some 300 KB of FFmpeg (libavutil, the core of libavcodec) and 49 KB of C library, the price of keeping the three apart |
 | Sound decoding | Stereo AAC 2 %, 5.1 AC-3 or E-AC-3 6 to 7 %, 5.1 DTS 14 % of the CPU; DTS-HD MA with its lossless part 24 % on the PI4 |
 | Accuracy | Decoded sound equals the host's decode of the same source to within one step |
@@ -1047,8 +1048,9 @@ the screen's own pixel format. The picture's shape is a ratio, not a size: the f
 visible picture with its pixels' aspect counted, the container's word before the stream's,
 which often has none), or one picked in the View menu (4:3, 16:9, 2.35:1), or none, stretched
 over the place. The largest picture of that shape that fits the place is centred in it, its
-sizes and its top even and its left edge on a whole long word of the frame, as the converter
-wants them.
+sizes and its top even and its left edge on a multiple of 16 bytes of the frame's row (4 pixels
+of 32 bits, 16 of 24), where both converters can start a row: the VideoCore's needs a long
+word, the Pi 5's 16 bytes.
 
 ### 7.4 Colour
 
@@ -1406,7 +1408,8 @@ kinora/
     as the host's decode of the same FFmpeg source gives them (an MD5 a picture), also in AVI
     and programme streams, each picture at its time, one picture's time after the one before
     (AVI's decode-order times, DivX 5's packed B-pictures, which `tests/material/avi_pack.py`
-    makes since ffmpeg cannot), the choice of backend (H.264 stays on the VideoCore), skipping,
+    makes since ffmpeg cannot), the choice of backend (H.264 goes to the VideoCore where it
+    has that decoder, else to the 68k, which refuses 720p), skipping,
     a move, the chain to RGB, and each codec's share of the CPU;
   - the player, through its ARexx port: a film to its end without drops (also from AVI and a
     VOB, with their sound, and with sound that starts late, stops for a while or never comes),
@@ -1422,6 +1425,11 @@ kinora/
     the recent films, chapters, delays, settings and the settings window's Save and Cancel,
     and films that do not open said why (a missing file, one that is no film, a video the
     decoder refuses), the requester up meanwhile without holding the port.
+- **The player's films are in the codec the machine's hardware decodes:** H.264, or H.265 on
+  a machine without a hardware H.264 decoder (a Pi 5), where the 68k decodes H.264 only at
+  standard definition. `tests/material/make.sh` makes the second set with
+  `KINORA_TEST_FILMS=h265` into `build/test-material-h265/`, and the suite picks the set by
+  the machine's codec table. Everything else is the same in both sets.
 - **The material** is made with the host's ffmpeg; the references come from host builds of the
   patched FFmpeg source the libraries are built from (`pkcount` counts each stream's packets
   through them, HLS's segments read by FFmpeg's own `hls`).
@@ -1441,7 +1449,18 @@ whoever decodes them, and the converter behind the decoder scales them and makes
 - **Codecs:** MPEG-1, MPEG-2, MPEG-4 Part 2 (Xvid, DivX 4 and later), MS-MPEG4 versions 1 to 3
   (DivX 3; the version from the container's FourCC), H.263 (with H.263+, Sorenson Spark and
   Intel's), Theora. Not VP8, which needs 1.6 CPUs at standard definition, nor VP9, AV1, VC-1
-  or a second H.264 and H.265.
+  or a second H.265.
+- **H.264 up to 720×576,** for a machine whose hardware does not decode it (a Pi 5): where the
+  VideoCore has its row, that row's priority takes every H.264 film, as before. The limit is
+  what keeps up. On the PI5 (BCM2712 at 2.4 GHz), 20 s of Tears of Steel at 25 pictures a
+  second, High profile, as a share of one CPU: 0.49 at 720×400 and 1.5 Mbit/s, 0.72 at
+  720×576 and 2.5 Mbit/s, 1.44 at 1280×720 and 4 Mbit/s (1.05 in Baseline), 2.98 at 1080p. A
+  third of that is the deblocking filter: without it the same films take 0.33, 0.49 and 0.93,
+  so 720p stays out of reach by switches alone (`AV_CODEC_FLAG2_FAST` gains nothing).
+  A 720p film decoded so, in full screen, left the rest of the system no time at all. Larger
+  films are refused with the plain message, 10-bit ones by the frames' format. The decoder
+  doubles the binary. Its SEI code calls FFmpeg's byte swappers, which configure selects only
+  for other decoders: `codec_bswap.c` has them.
 - **Rows of priority 0,** sessions only, I420 out: the VideoCore keeps what it decodes, and a
   client asking for RGB gets the VideoCore's converter behind this decoder (architecture.md of
   videocodec-library, 4.1). The rows' sizes are what the formats allow, not what keeps up: up to

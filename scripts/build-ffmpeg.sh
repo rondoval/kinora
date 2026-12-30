@@ -63,8 +63,8 @@ audio)
 	;;
 video)
 	PARTS="--disable-avformat --disable-swresample
-		--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora
-		--enable-parser=mpegvideo,mpeg4video"
+		--enable-decoder=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,flv,theora,h264
+		--enable-parser=mpegvideo,mpeg4video,h264"
 	;;
 *)
 	echo "unknown configuration: $CONFIGURATION" >&2

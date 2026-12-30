@@ -24,8 +24,9 @@ parts later; until then films do not open.
   the video libraries:
     videocodec.library          LIBS:
     videocore.codec             LIBS:videocodec/ (H.264, pictures)
+    pisp.codec                  LIBS:videocodec/ (a Pi 5: H.265's pictures to RGB)
     rpivid.codec                LIBS:videocodec/ (H.265)
-    ffmpegvideo.codec           LIBS:videocodec/ (the older codecs)
+    ffmpegvideo.codec           LIBS:videocodec/ (the older codecs; a Pi 5: H.264)
     VCInfo                      C:
   vcjpeg.datatype (if wanted)   SYS:Classes/DataTypes/, SYS:Storage/DataTypes/
   VCGrab (if wanted)            SYS:Tools/Commodities/
@@ -76,8 +77,9 @@ WHAT IT PLAYS
                programme streams, as VCDs and DVDs hold them (.mpg, .mpeg,
                .vob); AVI (.avi, .divx); MPEG-1 and MPEG-2 video alone
                (.m1v, .m2v)
-  Video        H.264; H.265 (HEVC) on a Pi 4 or CM4; on the 68k: MPEG-1,
-               MPEG-2, MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263, Theora
+  Video        H.264 (on a Pi 5 up to 720x576, decoded by the 68k); H.265
+               (HEVC) on a Pi 4, CM4 or Pi 5; on the 68k: MPEG-1, MPEG-2,
+               MPEG-4 part 2 (Xvid, DivX), DivX 3, H.263, Theora
   Audio        AAC (LC, HE, HE v2, also as LATM in transport streams); AC-3;
                E-AC-3; DTS; Dolby TrueHD; MP3; MP2; Opus; Vorbis; FLAC; PCM
                (8, 16, 24 and 32 bit, 32-bit float); a DVD's LPCM; IMA and
@@ -308,9 +310,11 @@ FreeType Project (www.freetype.org). All rights reserved.
 
 The font DejaVu Sans comes with its own licence (Licenses/DejaVuSans).
 
-videocodec.library, videocore.codec, vcjpeg.datatype, VCInfo and VCGrab are
-under the BSD 3-Clause License (Licenses/videocodec-library); VCGrab's
-Matroska writer too (Licenses/mkv-writer). rpivid.codec, a program of its own,
+videocodec.library, videocore.codec, pisp.codec, vcjpeg.datatype, VCInfo and
+VCGrab are under the BSD 3-Clause License (Licenses/videocodec-library);
+pisp.codec holds code from Raspberry Pi's libpisp, under the BSD 2-Clause
+License (Licenses/videocodec-library.NOTICE). VCGrab's Matroska writer is
+BSD 3-Clause too (Licenses/mkv-writer). rpivid.codec, a program of its own,
 is under the GNU General Public License, version 2 (Licenses/rpivid-codec),
 with code from Linux's HEVC driver (Licenses/rpivid-codec.NOTICE); its source
 is at https://github.com/rondoval/rpivid-codec.

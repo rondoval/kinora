@@ -10,6 +10,7 @@ add_executable(ffmpegvideo_codec
     codec_decoder.c
     codec_frames.c
     codec_memory.c
+    codec_bswap.c
     ${CMAKE_SOURCE_DIR}/ffmpeg/decoder_alloc.c
 )
 target_compile_options(ffmpegvideo_codec PRIVATE ${KINORA_COMPILE_OPTIONS})

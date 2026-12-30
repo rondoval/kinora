@@ -51,7 +51,7 @@ static struct perf_hist trace_reads = {"kinora", "read", read_bounds, read_bucke
 BOOL trace_open(void)
 {
 	APTR tree = OpenResource((CONST_STRPTR) "devicetree.resource");
-	if (tree != NULL && DT_GetClock(tree, &trace_clock))
+	if (tree != NULL && CDT_GetClock(tree, &trace_clock))
 		return TRUE;
 	printf("Kinora's trace build needs the device tree's clock\n");
 	return FALSE;

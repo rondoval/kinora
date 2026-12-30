@@ -28,7 +28,7 @@ static const struct pixel_format pixel_formats[] = {
  * format_from_p96() - The picture format that is a Picasso96 pixel format.
  * @p96: the RGBFTYPE
  *
- * Return: VCF_*, VCF_Unknown for one the converter does not write.
+ * Return: VCF_*, the first of the table for one with two; VCF_Unknown for one the converter does not write.
  */
 static ULONG format_from_p96(RGBFTYPE p96)
 {
@@ -81,11 +81,11 @@ BOOL display_mode_usable(ULONG mode)
 
 /**
  * format_pick() - The best of pixel_formats[] that a mask holds, for a screen.
- * @mask:   VCF_MASK()s of the formats a session can write
- * @wanted: the screen's own format as VCF_*
- * @exact:  only the screen's own will do
+ * @mask:  VCF_MASK()s of the formats a session can write
+ * @p96:   the screen's own format
+ * @exact: only a format that is the screen's own will do
  *
- * Return: the screen's own when the mask holds it; else, unless @exact, the first the mask holds; else VCF_Unknown.
+ * Return: the first that is the screen's own when the mask holds one; else, unless @exact, the first the mask holds; else VCF_Unknown.
  */
 static ULONG format_pick(ULONG mask, ULONG wanted, BOOL exact)
 {

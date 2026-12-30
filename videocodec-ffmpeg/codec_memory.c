@@ -45,7 +45,7 @@ static APTR vchiq_node(APTR tree)
 {
 	APTR node = NULL;
 	for (ULONG i = 0; i < ARRAY_COUNT(vchiq_names) && node == NULL; i++)
-		node = DT_FindCompatible(tree, NULL, (CONST_STRPTR)vchiq_names[i], DT_STATUS_OKAY);
+		node = CDT_FindKeyByCompatible(tree, NULL, (CONST_STRPTR)vchiq_names[i], DT_STATUS_OKAY);
 	return node;
 }
 

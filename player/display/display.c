@@ -10,7 +10,7 @@
 
 #include "display_private.h"
 
-#define START_STEP 4u /* the picture's left edge: on a whole long word of the frame in every pixel format, as VCA_DestRect wants */
+#define START_BYTES 16u /* the picture's first byte in a row is on a multiple of this: where every converter can start one */
 
 /**
  * display_refuse() - Note why a screen does not take the pictures.
@@ -122,11 +122,32 @@ static ULONG scaled(ULONG size, ULONG times, ULONG over)
 }
 
 /**
+ * start_step() - The pixels a picture's left edge is a multiple of, in a pixel format.
+ * @format: VCF_*
+ *
+ * The fewest pixels that are whole multiples of START_BYTES: 4 of 32 bits, 8 of 16, 16 of 24.  The VideoCore's
+ * converter starts a row on a long word, the Pi 5's on 16 bytes (VCA_DestRect, libraries/videocodec.h).
+ *
+ * Return: the step; START_BYTES for a format not in the table.
+ */
+static ULONG start_step(ULONG format)
+{
+	ULONG bytes = display_format_bytes(format);
+	ULONG step = START_BYTES;
+	while (bytes != 0 && bytes % 2 == 0 && step > 1)
+	{
+		bytes /= 2;
+		step /= 2;
+	}
+	return step;
+}
+
+/**
  * shape_fit() - The largest picture of the shape to show that fits a box, and where it stands in it.
  * @display:    the display, its shape set
  * @box_width:  the box's pixels
  * @box_height: the box's rows
- * @picture:    gets the picture, centred in the box, its sizes even, its left edge a whole number of START_STEP pixels
+ * @picture:    gets the picture, centred in the box, its sizes even, its left edge where a converter can start a row (start_step())
  *
  * The picture takes the box's whole width, unless its shape then makes it
  * taller than the box: then it takes the box's whole height, and its width
@@ -151,7 +172,7 @@ BOOL shape_fit(const struct display *display, ULONG box_width, ULONG box_height,
 	}
 	/* centred: half of what is left over on each side, the left edge moved left to where the decoder can start a row */
 	*picture = (struct VCRect){
-	    .X = (LONG)step_down((box_width - width) / 2, START_STEP),
+	    .X = (LONG)step_down((box_width - width) / 2, start_step(display->format)),
 	    .Y = (LONG)step_down((box_height - height) / 2, DISPLAY_EVEN_STEP),
 	    .Width = (LONG)width,
 	    .Height = (LONG)height,

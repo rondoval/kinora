@@ -168,6 +168,8 @@ ULONG codec_color_space(const AVCodecParameters *parameters)
 	case AVCOL_SPC_BT470BG:
 	case AVCOL_SPC_SMPTE170M:
 		return full ? VCCS_JPEG : VCCS_BT601;
+	case AVCOL_SPC_BT2020_NCL:
+		return full ? VCCS_BT2020_Full : VCCS_BT2020;
 	default:
 		return VCCS_Unknown;
 	}

@@ -23,12 +23,12 @@ add_compile_definitions(
 
 # emu68-common (external/emu68-common): the SFD generator, debug output, the test harness.
 # scripts/docker-build.sh builds it first and passes its prefix.
-find_package(Emu68Common 3.0 CONFIG REQUIRED) # 3.0: DT_FindCompatible(), dma_mem_find_window(), DT_GetClock()
+find_package(Emu68Common 3.0 CONFIG REQUIRED) # 3.0: CDT_FindKeyByCompatible(), dma_mem_find_window(), CDT_GetClock()
 # Python runs scripts/romtag-version.py after each libnix library's link (ffmpeg/CMakeLists.txt).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The video libraries, repositories of their own that Kinora builds and ships:
-# external/videocodec-library (videocodec.library, videocore.codec, vcjpeg.datatype, VCInfo,
+# external/videocodec-library (videocodec.library, videocore.codec, pisp.codec, vcjpeg.datatype, VCInfo,
 # VCGrab) and external/rpivid-codec (rpivid.codec).  scripts/docker-build.sh builds them after
 # emu68-common, into a prefix of their own: videocodec.h comes from their package, and what
 # they install goes into Kinora's install tree and archive (below).
@@ -79,7 +79,7 @@ add_subdirectory(tools)
 add_subdirectory(tests/logic kinora/tests/logic) # built, never installed; in the place where the test harness looks
 
 # The video libraries' files, from their prefix into Kinora's install tree as they lie
-# there: LIBS/videocodec.library and LIBS/videocodec/ (videocore.codec, rpivid.codec),
+# there: LIBS/videocodec.library and LIBS/videocodec/ (videocore.codec, pisp.codec, rpivid.codec),
 # C/VCInfo, Classes/DataTypes/vcjpeg.datatype, Storage/DataTypes/VCJPEG,
 # Tools/Commodities/VCGrab with its icon, Developer/ (the rigs and the examples), and the
 # public headers into Developer/include.
@@ -99,7 +99,7 @@ endforeach()
 #   Kinora/      the program, its icon, Fonts/
 #   LIBS/        demuxer.library, audiocodec.library, audiocodec/ffmpegaudio.codec,
 #                videocodec/ffmpegvideo.codec, and the video libraries: videocodec.library,
-#                videocodec/videocore.codec, videocodec/rpivid.codec
+#                videocodec/videocore.codec, videocodec/pisp.codec, videocodec/rpivid.codec
 #   C/           FilmInfo, VCInfo
 #   Classes/, Storage/   vcjpeg.datatype and its descriptor VCJPEG
 #   Tools/       Commodities/VCGrab and its icon
@@ -166,6 +166,8 @@ add_custom_target(package
     # the video libraries: videocodec-library's (BSD-3-Clause), VCGrab's Matroska writer's
     # (mkv-writer, BSD-3-Clause), rpivid.codec's (GPL-2.0, a binary of its own) with its notices
     COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_VIDEOCODEC_SOURCE_DIR}/LICENSE" "${PACKAGE_STAGE}/Licenses/videocodec-library"
+    # pisp.codec's job builder is a port of libpisp's (BSD-2-Clause): its notice goes with every copy
+    COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_VIDEOCODEC_SOURCE_DIR}/NOTICE" "${PACKAGE_STAGE}/Licenses/videocodec-library.NOTICE"
     COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_VIDEOCODEC_SOURCE_DIR}/tools/vcgrab/mkv/LICENSE" "${PACKAGE_STAGE}/Licenses/mkv-writer"
     COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_RPIVID_SOURCE_DIR}/LICENSE" "${PACKAGE_STAGE}/Licenses/rpivid-codec"
     COMMAND ${CMAKE_COMMAND} -E copy "${KINORA_RPIVID_SOURCE_DIR}/NOTICE" "${PACKAGE_STAGE}/Licenses/rpivid-codec.NOTICE"

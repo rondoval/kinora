@@ -18,6 +18,8 @@
 #define LARGE_HEIGHT 1088
 #define H263_WIDTH 1408    /* H.263's largest standard picture, 16CIF */
 #define H263_HEIGHT 1152
+#define H264_WIDTH 720     /* H.264 on the 68k: standard definition, what a Pi 5 decodes in real time (architecture.md, 14) */
+#define H264_HEIGHT 576
 
 /* A codec this backend has a row for */
 struct codec_row
@@ -35,6 +37,7 @@ static const struct codec_row codec_rows[] = {
     {VCC_MSMPEG4, AV_CODEC_ID_MSMPEG4V3, LARGE_WIDTH, LARGE_HEIGHT, FALSE},
     {VCC_H263, AV_CODEC_ID_H263, H263_WIDTH, H263_HEIGHT, FALSE},
     {VCC_Theora, AV_CODEC_ID_THEORA, LARGE_WIDTH, LARGE_HEIGHT, FALSE},
+    {VCC_H264, AV_CODEC_ID_H264, H264_WIDTH, H264_HEIGHT, TRUE}, /* for a machine without the VideoCore's decoder: a Pi 5 */
 };
 
 /* A form of a codec that has a decoder of its own, by the container's FourCC */
