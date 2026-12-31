@@ -212,8 +212,8 @@ struct engine
 	struct VCStreamInfo video_shape;             /* the stream's shape as the decoder told it */
 	BOOL decoder_sized;                          /* the decoder knows the size to scale to */
 	struct display *display;                     /* where pictures go, NULL for nowhere */
-	struct display_refusal screen_refusal;       /* why the screen named last does not take the pictures; REFUSAL_NONE
-	                                                while it does, and for a window */
+	struct display_refusal place_refusal;       /* why the place named last, a full screen or an overlay, does not take the
+	                                                pictures; REFUSAL_NONE while it does, and for pictures copied into a window */
 	struct skip_ladder skip;                     /* what a decoder that is too slow leaves out (skip.h) */
 	enum skip_decode skip_applied;               /* the level of decoding the decoder was last told (VCA_Skip) */
 	BOOL jumping;                                /* a jump is under way (skip.h): packets leave the queue unsent up to the
@@ -321,6 +321,8 @@ struct engine
 	ULONG screen_width;                              /* the full screen's pixels: no larger variant is wanted; 0 while not
 	                                                    known */
 	ULONG screen_height;                             /* and rows */
+	BOOL overlay;                                    /* the front may name the display's overlay (engine_overlay()): the
+	                                                    video decoder keeps frames of its own for it */
 	ULONG variants_refused[ENGINE_VARIANTS_REFUSED]; /* the variants the video decoder refused since the front's open */
 	ULONG variants_refused_count;                    /* how many */
 
@@ -390,6 +392,7 @@ LONG video_open(struct engine *engine);
 void video_close(struct engine *engine);
 void video_pump(struct engine *engine);
 void video_flush(struct engine *engine);
+BOOL video_move(struct engine *engine, const struct display_place *place);
 void video_place(struct engine *engine, const struct display_place *place);
 void video_attach(struct engine *engine);
 void video_calm(struct engine *engine);

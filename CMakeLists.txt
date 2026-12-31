@@ -79,7 +79,7 @@ add_subdirectory(tools)
 add_subdirectory(tests/logic kinora/tests/logic) # built, never installed; in the place where the test harness looks
 
 # The video libraries' files, from their prefix into Kinora's install tree as they lie
-# there: LIBS/videocodec.library and LIBS/videocodec/ (videocore.codec, pisp.codec, rpivid.codec),
+# there: LIBS/videocodec.library and LIBS/videocodec/ (videocore.codec, pisp.codec, hvs.codec, rpivid.codec),
 # C/VCInfo, Classes/DataTypes/vcjpeg.datatype, Storage/DataTypes/VCJPEG,
 # Tools/Commodities/VCGrab with its icon, Developer/ (the rigs and the examples), and the
 # public headers into Developer/include.
@@ -99,7 +99,7 @@ endforeach()
 #   Kinora/      the program, its icon, Fonts/
 #   LIBS/        demuxer.library, audiocodec.library, audiocodec/ffmpegaudio.codec,
 #                videocodec/ffmpegvideo.codec, and the video libraries: videocodec.library,
-#                videocodec/videocore.codec, videocodec/pisp.codec, videocodec/rpivid.codec
+#                videocodec/videocore.codec, videocodec/pisp.codec, videocodec/hvs.codec, videocodec/rpivid.codec
 #   C/           FilmInfo, VCInfo
 #   Classes/, Storage/   vcjpeg.datatype and its descriptor VCJPEG
 #   Tools/       Commodities/VCGrab and its icon

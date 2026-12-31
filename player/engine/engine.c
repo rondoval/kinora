@@ -364,6 +364,22 @@ void engine_screen(struct engine *engine, ULONG width, ULONG height)
 }
 
 /**
+ * engine_overlay() - Say whether the display's overlay may be named as the pictures' place (display_place.overlay), from
+ * the next open on.
+ * @engine:  the engine
+ * @overlay: it may
+ *
+ * The video decoder then keeps DISPLAY_OVERLAY_FRAMES frames of its own to
+ * hand out unconverted, which costs their memory.  A film opened before
+ * shows on an overlay too, with fewer frames ahead.
+ */
+void engine_overlay(struct engine *engine, BOOL overlay)
+{
+	struct engine_message message = {.command = COMMAND_OVERLAY, .with.overlay = overlay};
+	command_send(engine, &message);
+}
+
+/**
  * engine_languages() - Say which languages the tracks are chosen by, from the next open on.
  * @engine:    the engine
  * @audio:     the audio track's languages, the best first ("pol, eng"); empty for none

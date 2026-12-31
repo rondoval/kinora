@@ -230,25 +230,6 @@ void controls_follow(struct controls *controls, const struct engine_status *stat
 		controls->volume = volume;
 }
 
-/**
- * picture_box() - Where the picture box is in the player's window now.
- * @gui:   the front, its window open
- * @place: filled in
- */
-void picture_box(struct gui *gui, struct display_place *place)
-{
-	struct IBox *box = NULL;
-	GetAttr(SPACE_AreaBox, (Object *)gui->player.gadgets[GID_PICTURE], (ULONG *)&box);
-	*place = (struct display_place){.window = gui->player.window};
-	if (box != NULL)
-	{
-		place->left = box->Left;
-		place->top = box->Top;
-		place->width = box->Width;
-		place->height = box->Height;
-	}
-}
-
 /* ---- what comes to the windows ------------------------------------------------------- */
 
 /**
@@ -304,11 +285,8 @@ static void gadget_used(struct gui *gui, ULONG id, ULONG code)
  */
 static void window_resized(struct gui *gui)
 {
-	struct display_place place;
-	if (gui->screen != NULL)
-		return; /* the picture is on the full screen */
-	picture_box(gui, &place);
-	engine_place(gui->engine, &place);
+	if (gui->screen == NULL) /* else the picture is on the full screen */
+		picture_to_box(gui);
 }
 
 /**

@@ -130,19 +130,26 @@ void pictures_add(struct engine *engine, struct VCFrame *frame)
 }
 
 /**
- * frame_overlay() - Write what is drawn over the picture into its frame: the subtitle of its time, and the statistics
- * panel while it is on.
+ * frame_draw_over() - Write what is drawn over the picture: the subtitle of its time, and the statistics panel while it
+ * is on.
  * @engine: the engine
  * @frame:  the picture, about to be shown
  *
- * Without a subtitle, what an earlier one left beside the picture is taken away.
+ * The display says which frame that goes into (display_draw_frame()): the
+ * picture's own, or one that lies over the pictures and keeps what it
+ * holds.  Without a subtitle, what an earlier one left is taken away.
  */
-static void frame_overlay(struct engine *engine, struct VCFrame *frame)
+static void frame_draw_over(struct engine *engine, const struct VCFrame *frame)
 {
+	const struct VCFrame *into = display_draw_frame(engine->display, frame);
+	if (into == NULL)
+		return;
 	BOOL shown = engine->subtitle_index != ENGINE_TRACK_OFF && frame->Pts != VC_TIME_UNKNOWN;
-	subtitles_draw(engine->subtitles, shown ? frame->Pts - engine->subtitle_delay : VC_TIME_UNKNOWN, frame, frame->Format);
-	if (engine->statistics.panel_on)
-		subtitles_draw_panel(engine->subtitles, engine->statistics.text, engine->statistics.text_version, frame, frame->Format);
+	BOOL written = subtitles_draw(engine->subtitles, shown ? frame->Pts - engine->subtitle_delay : VC_TIME_UNKNOWN, into);
+	const char *panel = engine->statistics.panel_on ? engine->statistics.text : NULL;
+	if (subtitles_draw_panel(engine->subtitles, panel, engine->statistics.text_version, into))
+		written = TRUE;
+	display_draw_done(engine->display, written);
 }
 
 /**
@@ -237,7 +244,7 @@ static void ready_take(struct engine *engine, BOOL show)
 	{
 		stats_count_frame(engine, frame);
 		display_bars_black(engine->display, frame); /* before anything is written into them */
-		frame_overlay(engine, frame);
+		frame_draw_over(engine, frame);
 		display_show(engine->display, frame); /* the display's from here */
 	}
 	else

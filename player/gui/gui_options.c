@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * gui_options.c - how films are played, as far as the user has a say in it: the volume and the
- * sound unit, the picture's shape, the delays, the subtitles' font and look, the languages
- * preferred, the network, the statistics panel.
+ * sound unit, the picture's shape, the overlay, the delays, the subtitles' font and
+ * look, the languages preferred, the network, the statistics panel.
  *
  * Each has a function here that notes it in the front and tells the engine.  The controls, the
  * menus, the settings window and ARexx all go through it.  What is noted in gui->settings is kept
@@ -56,6 +56,25 @@ void aspect_set(struct gui *gui, LONG width, LONG height)
 	gui->aspect_width = width;
 	gui->aspect_height = height;
 	engine_aspect(gui->engine, width, height);
+}
+
+/**
+ * overlay_set() - Show the picture on the display's overlay, or have the decoder write it for the window or the
+ * screen, and remember it.
+ * @gui:     the front
+ * @overlay: on the overlay
+ *
+ * It counts from the next full screen on, and for the films opened from now
+ * on (engine_overlay()).  The window's box leaves the overlay at once, and
+ * goes onto it with the next ticks if the film's decoder serves it.  On a
+ * machine whose display has no overlay (display_overlay_usable()) the
+ * setting is kept and does nothing.
+ */
+void overlay_set(struct gui *gui, BOOL overlay)
+{
+	gui->settings.overlay = overlay;
+	engine_overlay(gui->engine, overlay && display_overlay_usable());
+	box_overlay_tick(gui);
 }
 
 /**

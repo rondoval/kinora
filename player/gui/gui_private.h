@@ -9,6 +9,7 @@
  *                          the film, and what their gadgets do
  *   gui_input.c            what the keys and the clicks on the picture do
  *   gui_menu.c             the menus, made again whenever the film, its tracks or the recent films change
+ *   gui_place.c            where the picture goes, the window's box or the full screen, and whether onto the display's overlay
  *   gui_screen.c           full screen: the screen, and the strip shown over the picture's foot while the pointer moves
  *   gui_playlist_window.c  the playlist window
  *   gui_settings_window.c  the settings window
@@ -105,6 +106,7 @@ enum setting_gadget
 	SETTING_DISTANCE,
 	SETTING_AS_WORKBENCH,
 	SETTING_MODE,
+	SETTING_OVERLAY,
 	SETTING_READ_AHEAD,
 	SETTING_TRUST_ALL,
 	SETTING_AUDIO_LANGUAGES,
@@ -214,9 +216,16 @@ struct gui
 	ULONG click_micros;           /* and the microseconds of that */
 	BOOL quit;                    /* the window was asked to close */
 
+	/* The picture on the display's overlay (gui_place.c) */
+	BOOL overlay_refused;         /* this film's decoder has no frames the overlay shows: not tried again for this film,
+	                                 in the window or on the full screen */
+	BOOL box_overlay;             /* the window's box shows the picture on the overlay; else the picture is copied into the window */
+	ULONG box_clear_ticks;        /* ticks in a row in which the box could have gone onto the overlay */
+
 	/* The full screen */
 	struct Screen *screen;        /* the full screen while the picture is on it, else NULL */
 	struct Window *screen_window; /* the window on it that takes the keys and the pointer's moves */
+	BOOL screen_overlay;          /* the picture is on the display's overlay over it, and it is one picture tall */
 	struct controls strip;        /* the controls over a full screen's foot, while shown */
 	ULONG screen_width;           /* the screen's visible pixels */
 	ULONG screen_height;          /* and rows */
@@ -272,7 +281,16 @@ BOOL controls_make(struct controls *controls, struct Screen *screen, ULONG volum
 void controls_free(struct controls *controls);
 void controls_follow(struct controls *controls, const struct engine_status *status, ULONG volume);
 void controls_input_take(struct gui *gui, struct controls *controls);
+
+/* gui_place.c */
 void picture_box(struct gui *gui, struct display_place *place);
+void picture_place(struct gui *gui, struct display_place *place);
+BOOL picture_on_overlay(const struct gui *gui);
+BOOL overlay_wanted(const struct gui *gui);
+void place_for_film(struct gui *gui, struct display_place *place);
+void picture_to_box(struct gui *gui);
+void box_overlay_tick(struct gui *gui);
+void box_overlay_follow(struct gui *gui, const struct engine_status *status);
 
 /* gui_input.c */
 void key_used(struct gui *gui, ULONG code);
@@ -299,6 +317,7 @@ void font_set_again(struct gui *gui, CONST_STRPTR name);
 void look_set(struct gui *gui, ULONG size, ULONG distance);
 void languages_set(struct gui *gui, enum engine_track_kind kind, CONST_STRPTR languages);
 void network_set(struct gui *gui, ULONG read_ahead, BOOL trust_all);
+void overlay_set(struct gui *gui, BOOL overlay);
 
 /* gui_tracks.c */
 void tracks_take(struct gui *gui);
@@ -329,7 +348,8 @@ void menu_used(struct gui *gui, UWORD code);
 void full_screen_toggle(struct gui *gui);
 void full_screen_follow(struct gui *gui, const struct engine_status *status);
 void full_screen_close(struct gui *gui);
-void picture_place(struct gui *gui, struct display_place *place);
+void full_screen_place(const struct gui *gui, struct display_place *place);
+BOOL full_screen_pointer_shown(const struct gui *gui);
 void full_screen_input_take(struct gui *gui);
 void full_screen_tick(struct gui *gui);
 void full_screen_pointer(const struct gui *gui);

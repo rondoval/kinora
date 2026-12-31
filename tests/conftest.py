@@ -49,6 +49,7 @@ INSTALLED = (
     ("video-prefix/LIBS/videocodec.library", "LIBS:videocodec.library"),
     ("video-prefix/LIBS/videocodec/videocore.codec", "LIBS:videocodec/videocore.codec"),
     ("video-prefix/LIBS/videocodec/pisp.codec", "LIBS:videocodec/pisp.codec"),
+    ("video-prefix/LIBS/videocodec/hvs.codec", "LIBS:videocodec/hvs.codec"),
     ("video-prefix/LIBS/videocodec/rpivid.codec", "LIBS:videocodec/rpivid.codec"),
     ("video-prefix/C/VCInfo", "C:VCInfo"),
 )

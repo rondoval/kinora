@@ -62,6 +62,7 @@ void film_follow(struct gui *gui)
 		return; /* the next pass shows the film that comes */
 	failure_follow(gui, &status);
 	full_screen_follow(gui, &status);
+	box_overlay_follow(gui, &status);
 	window_title_follow(gui, &status);
 	BOOL playing = status.state == ENGINE_PLAYING;
 	if (playing != gui->film_playing)
@@ -104,6 +105,7 @@ static void events_loop(struct gui *gui)
 		{
 			wake_timer_start(&gui->tick, TICK_MICROSECONDS);
 			full_screen_tick(gui);
+			box_overlay_tick(gui);
 		}
 		controls_input_take(gui, &gui->player);
 		full_screen_input_take(gui);
@@ -144,6 +146,7 @@ static int gui_serve(struct gui *gui, const struct gui_setup *setup)
 		return RETURN_FAIL;
 
 	volume_set(gui, settings->volume);
+	overlay_set(gui, settings->overlay);
 	font_set_again(gui, (CONST_STRPTR)settings->font);
 	look_set(gui, settings->subtitle_size, settings->subtitle_distance);
 	for (CONST_STRPTR *file = setup->files; file != NULL && *file != NULL; file++)

@@ -180,6 +180,22 @@ static void run_screen_mode(struct gui *gui, const char *argument, char *result)
 }
 
 /**
+ * run_overlay() - OVERLAY [ON|OFF]: whether the picture goes onto the display's overlay where it can; with a word,
+ *                 that set first.
+ * @gui:      the front
+ * @argument: nothing, ON or OFF
+ * @result:   gets "setting usable shown", each 1 or 0: the setting, whether this machine's display has an overlay, and
+ *            whether the picture is shown on it now, in the window or on the full screen
+ */
+static void run_overlay(struct gui *gui, const char *argument, char *result)
+{
+	if (stricmp(argument, "ON") == 0 || stricmp(argument, "OFF") == 0)
+		overlay_set(gui, stricmp(argument, "ON") == 0);
+	sprintf(result, "%d %d %d", gui->settings.overlay != 0, display_overlay_usable() != 0, picture_on_overlay(gui) != 0);
+	settings_window_show(gui);
+}
+
+/**
  * run_settings() - SETTINGS [SAVE|CANCEL]: open the settings window; with a word, do what its button does.
  * @gui:      the front
  * @argument: nothing, SAVE (keep the settings for later runs, close the window) or CANCEL (put back what the window
@@ -212,6 +228,7 @@ const struct rexx_command option_commands[] = {
     {"AUDIOLANGUAGES",    run_audio_languages},
     {"SUBTITLELANGUAGES", run_subtitle_languages},
     {"SCREENMODE",        run_screen_mode},
+    {"OVERLAY",           run_overlay},
     {"SETTINGS",          run_settings},
     {NULL, NULL},
 };

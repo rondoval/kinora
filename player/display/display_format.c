@@ -11,6 +11,8 @@
 #include "display_private.h"
 #include "array_count.h"
 
+#define HARDWARE_PRIORITY 50 /* VCCodecInfo.Priority from which a row's codec runs on dedicated hardware; below, the 68k does the work */
+
 /* A pixel format the converter writes and Picasso96 shows */
 struct pixel_format
 {
@@ -33,7 +35,7 @@ static const struct pixel_format pixel_formats[] = {
  *
  * Return: VCF_*, the first of the table for one with two; VCF_Unknown for one the converter does not write.
  */
-static ULONG format_from_p96(RGBFTYPE p96)
+ULONG format_from_p96(RGBFTYPE p96)
 {
 	for (ULONG i = 0; i < ARRAY_COUNT(pixel_formats); i++)
 		if (pixel_formats[i].p96 == p96)
@@ -118,6 +120,83 @@ static ULONG row_format(const struct VCCodecInfo *row, RGBFTYPE wanted, BOOL exa
 	if (any != VCF_Unknown && format_to_p96(any) == wanted)
 		return any;
 	return own != VCF_Unknown ? own : any;
+}
+
+/**
+ * presenter_reads() - The picture formats the display's planes show.
+ *
+ * Return: VCF_MASK()s of the formats a presenter of videocodec.library takes; 0 on a machine without one: an older
+ * videocodec.library, no hvs.codec, or a VideoCore.card without videoplane.resource.
+ */
+static ULONG presenter_reads(void)
+{
+	struct VCCodecInfo row = {.Size = sizeof(row)};
+	ULONG formats = 0;
+	for (ULONG index = 0; VC_QueryCodec(index, &row) == 0; index++, row.Size = sizeof(row))
+		if (row.Kind == VCK_Presenter && (row.Flags & VCCF_Session) != 0)
+			formats |= row.InputFormats;
+	return formats;
+}
+
+/**
+ * display_overlay_usable() - Whether this machine's display has planes that show a decoder's frames (place.overlay).
+ *
+ * Return: TRUE when it has.
+ */
+BOOL display_overlay_usable(void)
+{
+	return presenter_reads() != 0;
+}
+
+/**
+ * converter_joins() - Whether a converter stands between a decoder's own frames and a screen's format.
+ * @reads:  VCF_MASK()s of the formats the decoder writes
+ * @writes: the format the screen wants
+ *
+ * Return: TRUE when a converter reads one of the formats and writes the screen's.
+ */
+static BOOL converter_joins(ULONG reads, ULONG writes)
+{
+	struct VCCodecInfo row = {.Size = sizeof(row)};
+	for (ULONG index = 0; VC_QueryCodec(index, &row) == 0; index++, row.Size = sizeof(row))
+		if (row.Kind == VCK_Converter && (row.Flags & VCCF_Session) != 0 && (row.InputFormats & reads) != 0 &&
+		    (row.OutputFormats & VCF_MASK(writes)) != 0)
+			return TRUE;
+	return FALSE;
+}
+
+/**
+ * format_overlay_serves() - Whether a codec's decoder can show its pictures on the display's overlay.
+ * @codec:  VCC_*: the stream's codec
+ * @screen: the screen's own format
+ * @cached: gets whether the 68k writes the decoder's pictures (a software decoder): the presenter then writes
+ *          each back from the data cache before the display reads it (VCA_InputCached)
+ *
+ * The decoder is the one display_choose_format() finds for the screen.  It
+ * must write a format the display's planes show, and a converter must join
+ * that format to the screen's: only then does one session hand out its own
+ * frames (VCA_Unconverted) and, in a window, converted ones.  A decoder
+ * that writes the screen's format too, as the VideoCore's does, is opened
+ * with the converter behind it all the same, because it was asked for its
+ * own frames at the open (VCA_UnconvertedCount).
+ *
+ * Return: TRUE when it can.
+ */
+BOOL format_overlay_serves(ULONG codec, RGBFTYPE screen, BOOL *cached)
+{
+	ULONG shown = presenter_reads();
+	struct VCCodecInfo row = {.Size = sizeof(row)};
+	for (ULONG index = 0; VC_QueryCodec(index, &row) == 0; index++, row.Size = sizeof(row))
+	{
+		if (row.Codec != codec || row.Kind != VCK_Decoder || (row.Flags & VCCF_Session) == 0)
+			continue;
+		ULONG format = row_format(&row, screen, TRUE);
+		if (format == VCF_Unknown)
+			continue;
+		*cached = row.Priority < HARDWARE_PRIORITY;
+		return (row.OutputFormats & shown) != 0 && converter_joins(row.OutputFormats, format);
+	}
+	return FALSE;
 }
 
 /**

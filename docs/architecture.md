@@ -957,7 +957,15 @@ it. The player itself stays up.
 ## 7. Display
 
 The front names a place for the pictures, a box of its window or a whole screen of its own,
-and the display shows them there in one of two ways.
+and the display shows them there in one of three ways: a full screen the decoder writes into
+(7.1), a window the pictures are copied into (7.2), or the display's overlay over either (7.5),
+where the machine has one and the settings ask for it.
+
+Each way is a table of the same seven calls (`struct display_way`: open, close, attach,
+detach, show, poll, clear) in a file of its own, `display_screen.c`, `display_window.c` and
+`display_plane.c`, with its own part of the display's state. `display.c` picks the table by
+the place when it opens it and calls through it, and holds what the ways share: the shape the
+picture is shown in and the black bars beside it.
 
 ### 7.1 Full screen
 
@@ -1021,7 +1029,8 @@ the 68k touches no pixel.
   are used paused. Both of the screen's windows take the same pointer, since the strip's
   shows once it is the active one, and a new strip takes it as it opens. Once
   the card sets the pan at the blank as it does the pointer, the pointer can show while the
-  film plays again.
+  film plays again. On the display's overlay nothing flips, so there the pointer always
+  shows (user, 2026-12-30).
 - **Ways that do not work.** Writing the picture into the part on display while the strip
   shows (one part, no flips) tears, and the next picture overwrote a subtitle as soon as it was
   drawn, so the cue flickered. Picasso96's own double buffering (`ChangeScreenBuffer()`)
@@ -1061,6 +1070,74 @@ the YCbCr samples before that fixed conversion: it turns the stream's YCbCr into
 full-range BT.601 YCbCr of the same colour. A stream that names nothing is taken as BT.709
 from 720 rows up and BT.601 below. Kinora passes the container's colour space only when the
 container names one.
+
+### 7.5 Overlay
+
+The VideoCore's display lays planes over a screen as it draws it. Where `VideoCore.card` offers
+them (`videoplane.resource`, through `hvs.codec`'s presenter sessions), the pictures go onto
+such a plane and never enter a bitmap (`display_plane.c`). On the full screen, which is then
+one picture tall:
+
+- **The decoder's own frames are shown.** The decoder session is the same one as for a window,
+  asked for unconverted pictures (`VCA_Unconverted`). Each frame goes to a presenter at its
+  time; the display scales it and converts its colours while it draws. No converter runs and
+  the 68k touches no pixel, which is what lets a 10-bit 4K film reach its rate on a Pi 4.
+- **Every decoder with frames the planes show is served** (`format_overlay_serves()`): the
+  H.265 decoder's columns, and the I420 pictures of the VideoCore's H.264 decoder and of the
+  software decoders. The VideoCore's decoder would scale and convert by itself; asked for its
+  own frames at the open, videocodec.library puts the converter behind it as a separate session
+  instead, so the same frames exist. A software decoder's pictures were written by the 68k and
+  may still be in its data cache, which the display does not read: the presenter is told
+  (`VCA_InputCached`) and writes each back first.
+- **A picture changes at a vertical blank,** so nothing tears, and there is no flipper.
+- **A frame shown is the display's** until the presenter returns it, a refresh after the next
+  picture took its place. Only then does the decoder get it back. The decoder keeps five frames
+  beyond what the stream needs for this (`DISPLAY_OVERLAY_FRAMES`), when the setting is on at
+  the open.
+- **The strip covers the picture's foot.** The picture's place is worked out for the whole
+  screen. While the strip shows, picture and layer are cut where it begins and stay where they
+  are (`display_move()`): the decoder is not told, and a film standing still keeps its picture.
+- **Subtitles and the statistics go into a layer,** a second plane over the first, 32 bits a
+  pixel with alpha, as large as the screen (`display_layer.c`, section 10). It has two frames:
+  the engine draws into the one the display does not have and sends it only when something
+  changed. The engine asks the display which frame to draw into (`display_draw_frame()`), and
+  gets the picture's own frame on the other ways.
+- **Which films:** those whose decoder has frames of its own that the display reads, with a
+  converter behind it for the screen's format (`format_overlay_serves()`). For any other film
+  the display refuses the overlay (`REFUSAL_OVERLAY`), and the front opens the tall screen of
+  7.1 instead, without a requester. The same happens when the display cannot read the first
+  frame.
+- **Where there is no overlay** (an older `VideoCore.card`, no `hvs.codec`, an older
+  `videocodec.library`) `display_overlay_usable()` is FALSE: the setting is greyed out in the
+  settings window, kept as it is, and the full screen works as in 7.1.
+- **ARexx:** `OVERLAY [ON|OFF]` answers the setting, whether the display has an overlay, and
+  whether the picture is shown on it now.
+
+The window's picture box is shown the same way, with the planes put where the box is on its
+screen and a layer as large as the box:
+
+- **Only while nothing covers the box.** A plane hides whatever the screen has under it:
+  another window, a menu. `display_box_clear()` (`display_box.c`) says whether the box is clear: it lies on its
+  screen whole, the screen is not dragged, the visible pieces of the window's layer cover the
+  box, and the screen's layers are not locked. Intuition holds the lock of the screen's
+  `Layer_Info` while a menu is open and while a window is dragged or sized, so
+  `AttemptSemaphore()` failing on it tells both. The window's own layer is locked for a moment
+  whenever something draws into the window, so that lock says nothing.
+- **The engine looks when a decoder is attached and at every poll** (`box_follow()`), so the
+  planes leave within a picture's time: both presenters are flushed and the overlay refuses with `REFUSAL_COVERED`. A window
+  that only moved takes its planes along.
+- **The front picks the way** (`gui_place.c`): the box's place says `overlay` when the
+  setting is on, the display has an overlay, this film's decoder has not refused it and the box
+  is clear. On `REFUSAL_COVERED` it names the place again without it, and the picture is copied
+  into the window as in 7.2. A film whose decoder refused the overlay, in the window or on the
+  full screen, is not tried on it again in either (`overlay_wanted()`). Its tick, four times a second, also notices a cover while the
+  film stands still, and puts the box back on the overlay once it has been clear for two
+  ticks. Each change is a new place for the engine: the pictures decoded ahead are dropped and
+  decoded again.
+- **Under the planes the box is black,** which is what shows for a moment when they leave. It
+  is made black only once the planes show a picture (`box_blacken()`), so nothing flashes when
+  they come. When they leave, the engine signals the front at once, which keeps the black
+  short: it lasts until the first picture is copied into the window.
 
 ## 8. Audio output
 
@@ -1182,6 +1259,14 @@ container names one.
   round, once into each frame and not once a picture. Cues that do not fit stand at the
   frame's edge over bar and picture. What cues left in a bar is blacked out when its frame
   comes round without them: the subtitles keep a record for each of the decoder's frames.
+- **On the overlay** (7.5) nothing can be written into the pictures, which are the decoder's
+  own frames. The same masks go into the layer over them instead: a pixel of the text or its
+  outline hides the film, any other lets it through. The layer keeps what is written, so a cue
+  is written once into each of its two frames and taken away, by pixels that hide nothing, when
+  the frame comes round without it. The statistics panel is kept the same way; the box behind
+  its text lets about a fifth of the picture through (`PIXEL_PANEL32`). The panel lies over the
+  stacks: it is drawn after them and writes every pixel of its place, and a stack that changes
+  under it marks it to be written again in the same pass (`panel_damaged`).
 - **Overlapping cues.** Every cue the time lies in is shown, eight at most (of more, those that
   started last). They stand in two stacks, one at the picture's foot and one at its top for
   the cues marked for the top; a stream's cues are kept across seeks and not added twice (same
@@ -1285,7 +1370,7 @@ container names one.
   FULLSCREEN, QUIT, STATUS, TITLE, TRACKS, AUDIO, SUBTITLE, UNIT, VOLUME, ASPECT, DELAY, CHAPTERS,
   PLAYLIST (with the playlist window's words; a film's title after its path and a tab), RECENT
   (likewise), RESUME, FONT, SUBTITLESIZE, SUBTITLEDISTANCE,
-  AUDIOLANGUAGES, SUBTITLELANGUAGES, SCREENMODE, SETTINGS (with Save and Cancel), STATISTICS, SIZE
+  AUDIOLANGUAGES, SUBTITLELANGUAGES, SCREENMODE, OVERLAY, SETTINGS (with Save and Cancel), STATISTICS, SIZE
   and ABOUT, answering in RESULT (OPEN: 0, or the engine's error and the sentence the requester
   shows, 6.5; it never asks whether to go on where a film was left, so a script is not held up).
   An answer holds up to 65535 characters, the most an ARexx string holds: all of a 256-film

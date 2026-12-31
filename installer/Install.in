@@ -286,7 +286,8 @@
 ; The video libraries: videocodec.library, its codec drivers in LIBS:videocodec/
 ; (videocore.codec on the VideoCore; pisp.codec on the Pi 5's image processor,
 ; which shows the H.265 pictures there; rpivid.codec on the HEVC block of a
-; Pi 4, CM4 or Pi 5; all copied on every machine: one without a driver's
+; Pi 4, CM4 or Pi 5; hvs.codec on the display's overlay, with a VideoCore.card
+; that has videoplane.resource; all copied on every machine: one without a driver's
 ; hardware gets no codecs from it, nothing else changes; ffmpegvideo.codec,
 ; Kinora's own, on the 68k) and VCInfo, kept in step with them.
 (if #install-video
@@ -296,6 +297,7 @@
         (P_copyver (tackon #archive "LIBS/videocodec/videocore.codec") "LIBS:videocodec" "videocore.codec")
         (P_copyver (tackon #archive "LIBS/videocodec/pisp.codec") "LIBS:videocodec" "pisp.codec")
         (P_copyver (tackon #archive "LIBS/videocodec/rpivid.codec") "LIBS:videocodec" "rpivid.codec")
+        (P_copyver (tackon #archive "LIBS/videocodec/hvs.codec") "LIBS:videocodec" "hvs.codec")
         (P_copyver (tackon #archive "LIBS/videocodec/ffmpegvideo.codec") "LIBS:videocodec" "ffmpegvideo.codec")
         (P_copyver (tackon #archive "C/VCInfo") "C:" "VCInfo")
     )

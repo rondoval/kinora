@@ -8,6 +8,10 @@
   `vcjpeg.datatype` and `VCGrab` do nothing there.
 - **10-bit H.265 films larger than 1080p play on a Pi 4 or CM4,** up to 4096×2304. A 10-bit 4K
   film may not reach its full rate.
+- **Experimental: the picture on the display's overlay,** in the window and on the full screen.
+  The Pi's display then scales the picture and converts its colours, and a 10-bit 4K film plays
+  at its full rate on a Pi 4 or CM4. It needs a special `VideoCore.card`, which is not part of
+  Emu68 and may never be; without it the setting is greyed out and everything works as before.
 - **Films in BT.2020 colours** (most 4K and HDR films) are converted with the right matrix.
   They still look pale, as their wide colours and HDR curve are not converted.
 - **An Emu68 that is too old no longer crashes the Amiga** when a film opens: Kinora says that

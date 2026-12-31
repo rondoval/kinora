@@ -2,7 +2,8 @@
 /*
  * subtitles.h - the film's subtitles: lines of text with the time they are
  * shown, from a stream of the file or from a SubRip file beside it, drawn
- * into each picture before it is shown.
+ * into each picture before it is shown, or into a layer that lies over the
+ * pictures where the display has one (display.h: the overlay).
  *
  *   subtitles.c         the subtitles made and freed, their font, the frames they are written into made anew
  *   subtitles_cues.c    the cues: from packets, from a SubRip file (parsers/subrip.h), those of a time found
@@ -52,8 +53,8 @@ void subtitles_add_packet(struct subtitles *subtitles, ULONG codec, const struct
 LONG subtitles_load(struct subtitles *subtitles, CONST_STRPTR name);
 LONG subtitles_set_font(struct subtitles *subtitles, CONST_STRPTR name);
 void subtitles_set_look(struct subtitles *subtitles, ULONG size, ULONG distance);
-void subtitles_frames_new(struct subtitles *subtitles);
-void subtitles_draw(struct subtitles *subtitles, VCTime time, const struct VCFrame *frame, ULONG format);
-void subtitles_draw_panel(struct subtitles *subtitles, const char *text, ULONG version, const struct VCFrame *frame, ULONG format);
+void subtitles_frames_new(struct subtitles *subtitles, BOOL layer);
+BOOL subtitles_draw(struct subtitles *subtitles, VCTime time, const struct VCFrame *frame);
+BOOL subtitles_draw_panel(struct subtitles *subtitles, const char *text, ULONG version, const struct VCFrame *frame);
 
 #endif /* KINORA_SUBTITLES_H */

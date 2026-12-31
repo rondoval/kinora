@@ -17,6 +17,13 @@
  * still for a few seconds the strip goes and the picture has the whole
  * screen again.
  *
+ * Where the display has an overlay and the settings ask for it, the screen
+ * is one picture tall, and the decoder's own frames are shown on the
+ * display's plane over it (display_plane.c): nothing is scrolled, and the
+ * strip covers the picture's foot while it shows.  A film whose decoder
+ * has no such frames is refused there (REFUSAL_OVERLAY); the screen is then
+ * opened anew the tall way, and nothing is said.
+ *
  * A screen Picasso96 does not open, or one the engine refuses, now or once
  * the decoder knows the picture's size, is left: the picture stays in the
  * window, and a requester says why (display_refusal.h).
@@ -24,7 +31,8 @@
  * The pointer itself shows only while the film stands still, the strip up
  * or not.  While the film plays the picture heights flip, and VideoCore.card
  * moves the view at once but the pointer only at the next blank: a pointer
- * shown then jumps between two places.
+ * shown then jumps between two places.  On the overlay nothing flips, and
+ * the pointer shows all the time.
  */
 #include <intuition/screens.h>
 #include <libraries/Picasso96.h>
@@ -43,32 +51,19 @@
 static UWORD __chip blank_pointer[POINTER_WORDS]; /* the empty pointer: every pixel clear; in Chip RAM, as SetPointer() wants */
 
 /**
- * screen_place() - Where on the full screen the picture goes: all of it, or above the strip.
+ * full_screen_place() - Where on the full screen the picture goes: all of it, or above the strip.
  * @gui:   the front, the full screen open
  * @place: filled in; with the strip up, the picture's rows are rounded down to DISPLAY_EVEN_STEP and the rest are the foot
  */
-static void screen_place(const struct gui *gui, struct display_place *place)
+void full_screen_place(const struct gui *gui, struct display_place *place)
 {
-	*place = (struct display_place){.screen = gui->screen, .width = (LONG)gui->screen_width, .height = (LONG)gui->screen_height};
+	*place = (struct display_place){.screen = gui->screen, .width = (LONG)gui->screen_width, .height = (LONG)gui->screen_height,
+	                                .overlay = gui->screen_overlay};
 	if (gui->strip.window == NULL)
 		return;
 	ULONG above = gui->screen_height - (ULONG)gui->strip.window->Height;
 	place->height = (LONG)(above / DISPLAY_EVEN_STEP * DISPLAY_EVEN_STEP);
 	place->foot = (LONG)gui->screen_height - place->height;
-}
-
-/**
- * picture_place() - Where the picture goes at the moment: on the full screen while there is one, else in the window's
- * box.
- * @gui:   the front
- * @place: filled in
- */
-void picture_place(struct gui *gui, struct display_place *place)
-{
-	if (gui->screen == NULL)
-		picture_box(gui, place);
-	else
-		screen_place(gui, place);
 }
 
 /**
@@ -80,23 +75,36 @@ void picture_place(struct gui *gui, struct display_place *place)
 static LONG place_set(struct gui *gui)
 {
 	struct display_place place;
-	screen_place(gui, &place);
+	full_screen_place(gui, &place);
 	return engine_place(gui->engine, &place);
 }
 
 /**
- * pointer_set() - Hide the pointer in a window of the full screen while the film plays, show it while it stands still.
- * @gui:    the front
+ * full_screen_pointer_shown() - Whether the pointer shows on the full screen.
+ * @gui: the front
+ *
+ * Return: TRUE on a full screen whose film stands still, and always on the
+ * display's overlay: nothing is scrolled there, so the pointer does not
+ * jump.  FALSE without a full screen.
+ */
+BOOL full_screen_pointer_shown(const struct gui *gui)
+{
+	return gui->screen != NULL && (!gui->film_playing || gui->screen_overlay);
+}
+
+/**
+ * pointer_set() - Show or hide the pointer in a window of the full screen (full_screen_pointer_shown()).
+ * @gui:    the front, the full screen open
  * @window: the window; NULL does nothing
  */
 static void pointer_set(const struct gui *gui, struct Window *window)
 {
 	if (window == NULL)
 		return;
-	if (gui->film_playing)
-		SetPointer(window, blank_pointer, POINTER_HEIGHT, POINTER_WIDTH, 0, 0);
-	else
+	if (full_screen_pointer_shown(gui))
 		ClearPointer(window);
+	else
+		SetPointer(window, blank_pointer, POINTER_HEIGHT, POINTER_WIDTH, 0, 0);
 }
 
 /**
@@ -159,6 +167,7 @@ void full_screen_close(struct gui *gui)
 	if (gui->screen != NULL)
 		p96CloseScreen(gui->screen);
 	gui->screen = NULL;
+	gui->screen_overlay = FALSE;
 }
 
 /**
@@ -190,6 +199,7 @@ void full_screen_size(const struct gui *gui, ULONG *width, ULONG *height)
 /**
  * full_screen_open() - Open a screen in its mode (full_screen_mode()), as many pictures tall as the card's memory allows.
  * @gui:     the front
+ * @overlay: the picture goes onto the display's overlay: the screen is one picture tall
  * @refusal: gets why, when no screen or window opened
  *
  * The screen is black, and a borderless window on it takes the keys and the
@@ -197,12 +207,13 @@ void full_screen_size(const struct gui *gui, ULONG *width, ULONG *height)
  *
  * Return: TRUE, FALSE when no screen or window opened.
  */
-static BOOL full_screen_open(struct gui *gui, struct display_refusal *refusal)
+static BOOL full_screen_open(struct gui *gui, BOOL overlay, struct display_refusal *refusal)
 {
 	ULONG mode = full_screen_mode(gui);
 	ULONG depth = p96GetModeIDAttr(mode, P96IDA_DEPTH);
 	full_screen_size(gui, &gui->screen_width, &gui->screen_height);
-	for (ULONG parts = DISPLAY_PARTS; parts >= 1 && gui->screen == NULL; parts--)
+	gui->screen_overlay = overlay;
+	for (ULONG parts = overlay ? 1 : DISPLAY_PARTS; parts >= 1 && gui->screen == NULL; parts--)
 		gui->screen = p96OpenScreenTags(P96SA_DisplayID, mode,
 		                                P96SA_Width, gui->screen_width,
 		                                P96SA_Height, gui->screen_height * parts,
@@ -248,9 +259,7 @@ static BOOL full_screen_open(struct gui *gui, struct display_refusal *refusal)
  */
 static void full_screen_leave(struct gui *gui)
 {
-	struct display_place place;
-	picture_box(gui, &place);
-	engine_place(gui->engine, &place);
+	picture_to_box(gui);
 	full_screen_close(gui);
 }
 
@@ -272,12 +281,53 @@ static void full_screen_refused(struct gui *gui, const struct display_refusal *r
 }
 
 /**
+ * full_screen_enter() - Open the full screen one of the two ways, and move the picture to it.
+ * @gui:     the front, no full screen open
+ * @overlay: the picture goes onto the display's overlay
+ * @refusal: gets why not: the front's reason, or the engine's
+ *
+ * Return: TRUE with the picture on the screen; FALSE with the screen open or not, for the caller to leave.
+ */
+static BOOL full_screen_enter(struct gui *gui, BOOL overlay, struct display_refusal *refusal)
+{
+	*refusal = (struct display_refusal){.reason = REFUSAL_NONE};
+	if (full_screen_open(gui, overlay, refusal) && place_set(gui) == 0)
+		return TRUE;
+	if (refusal->reason == REFUSAL_NONE)
+	{
+		struct engine_status status;
+		engine_status(gui->engine, &status);
+		*refusal = status.place_refusal; /* the engine refused the screen */
+	}
+	return FALSE;
+}
+
+/**
+ * full_screen_without_overlay() - The display's overlay did not take the film: open the full screen the tall way.
+ * @gui: the front, the full screen open on the overlay
+ *
+ * The picture goes back into the window while the screen is opened anew.
+ * Nothing is said, unless the tall screen is refused as well.
+ */
+static void full_screen_without_overlay(struct gui *gui)
+{
+	struct display_refusal refusal;
+	gui->overlay_refused = TRUE; /* nor is the window's box tried on it for this film */
+	full_screen_leave(gui);
+	if (!full_screen_enter(gui, FALSE, &refusal))
+		full_screen_refused(gui, &refusal);
+}
+
+/**
  * full_screen_toggle() - Move the picture to a screen of its own, or back into the window.
  * @gui: the front
  *
  * The engine is given the new place before the old one closes.  A screen
  * that does not open, or that the engine refuses, is closed again: the
- * picture stays in the window, and a requester says why.
+ * picture stays in the window, and a requester says why.  The display's
+ * overlay is tried first where it is wanted (overlay_wanted()); a film it
+ * does not take gets the tall screen, at once and whenever the full screen
+ * is opened again for it.
  */
 void full_screen_toggle(struct gui *gui)
 {
@@ -287,16 +337,14 @@ void full_screen_toggle(struct gui *gui)
 		full_screen_leave(gui);
 		return;
 	}
-	struct display_refusal refusal = {.reason = REFUSAL_NONE};
-	if (full_screen_open(gui, &refusal) && place_set(gui) == 0)
+	struct display_refusal refusal;
+	BOOL overlay = overlay_wanted(gui);
+	if (full_screen_enter(gui, overlay, &refusal))
 		return;
-	if (refusal.reason == REFUSAL_NONE)
-	{
-		struct engine_status status;
-		engine_status(gui->engine, &status);
-		refusal = status.screen_refusal; /* the engine refused the screen */
-	}
-	full_screen_refused(gui, &refusal);
+	if (overlay && refusal.reason == REFUSAL_OVERLAY)
+		full_screen_without_overlay(gui);
+	else
+		full_screen_refused(gui, &refusal);
 }
 
 /**
@@ -309,8 +357,12 @@ void full_screen_toggle(struct gui *gui)
  */
 void full_screen_follow(struct gui *gui, const struct engine_status *status)
 {
-	if (gui->screen != NULL && status->screen_refusal.reason != REFUSAL_NONE)
-		full_screen_refused(gui, &status->screen_refusal);
+	if (gui->screen == NULL || status->place_refusal.reason == REFUSAL_NONE)
+		return;
+	if (gui->screen_overlay && status->place_refusal.reason == REFUSAL_OVERLAY)
+		full_screen_without_overlay(gui); /* this film's decoder has no frames the overlay shows */
+	else
+		full_screen_refused(gui, &status->place_refusal);
 }
 
 /**

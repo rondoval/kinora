@@ -16,7 +16,7 @@
 #define BLACK_PEN 1    /* the pen the box is cleared with */
 
 /**
- * window_attach() - Have the decoder scale its pictures into frames of its own, as large as the box.
+ * box_attach() - Have the decoder scale its pictures into frames of its own, as large as the box.
  * @display: the display, its session, format and shape set
  *
  * A frame holds the whole box, as far as the converter's rows reach: the
@@ -25,7 +25,7 @@
  *
  * Return: TRUE, FALSE when the box is too small or the decoder refused.
  */
-BOOL window_attach(struct display *display)
+static BOOL box_attach(struct display *display)
 {
 	const struct display_place *place = &display->place;
 	if (place->width < (LONG)WIDTH_STEP || place->height <= 1)
@@ -36,8 +36,28 @@ BOOL window_attach(struct display *display)
 	if (!shape_fit(display, width, height, &picture))
 		return FALSE;
 	window_clear(display);
-	return VC_SetAttrsTags(display->session, VCA_OutputFormat, display->format, VCA_OutputWidth, width, VCA_OutputHeight, height,
-	                       VCA_OutputCount, WINDOW_FRAMES, VCA_DestRect, (ULONG)&picture, TAG_DONE) == 0;
+	/* converted pictures: the decoder may have given its own, for the overlay */
+	return VC_SetAttrsTags(display->session, VCA_Unconverted, FALSE, VCA_OutputFormat, display->format, VCA_OutputWidth, width,
+	                       VCA_OutputHeight, height, VCA_OutputCount, WINDOW_FRAMES, VCA_DestRect, (ULONG)&picture, TAG_DONE) == 0;
+}
+
+/**
+ * window_attach() - Have a decoder write its pictures for the window's box.
+ * @display: the display, its shape set
+ * @session: the decoder
+ * @codec:   VCC_*: its stream's codec
+ * @refusal: unused: a box that takes no pictures has no reason the front tells
+ *
+ * Return: TRUE; FALSE with no decoder attached, when the decoder writes no
+ * format the window shows, the box is too small or the decoder refused.
+ */
+static BOOL window_attach(struct display *display, struct VCSession *session, ULONG codec, struct display_refusal *refusal)
+{
+	(void)refusal;
+	BOOL attached = decoder_set(display, session, codec) && box_attach(display);
+	if (!attached)
+		display->session = NULL;
+	return attached;
 }
 
 /**
@@ -45,7 +65,7 @@ BOOL window_attach(struct display *display)
  * @display: the display
  * @frame:   the frame; one larger than the box is cut at its right and bottom
  */
-void window_show(struct display *display, struct VCFrame *frame)
+static void window_show(struct display *display, struct VCFrame *frame)
 {
 	const struct display_place *place = &display->place;
 	LONG width = (LONG)frame->Width < place->width ? (LONG)frame->Width : place->width;
@@ -73,3 +93,13 @@ void window_clear(struct display *display)
 	SetAPen(port, BLACK_PEN);
 	RectFill(port, place->left, place->top, place->left + place->width - 1, place->top + place->height - 1);
 }
+
+const struct display_way window_way = {
+    .open = way_open_as_is,
+    .close = way_nothing,
+    .attach = window_attach,
+    .detach = way_nothing,
+    .show = window_show,
+    .poll = way_poll_never,
+    .clear = window_clear,
+};

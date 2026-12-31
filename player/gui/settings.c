@@ -185,6 +185,8 @@ static BOOL choice_take(struct settings *settings, const char *name, const char 
 		settings->shared = strtoul(value, NULL, 10) != 0;
 	else if (strcmp(name, "trustall") == 0)
 		settings->trust_all = strtoul(value, NULL, 10) != 0;
+	else if (strcmp(name, "overlay") == 0)
+		settings->overlay = strtoul(value, NULL, 10) != 0;
 	else if (strcmp(name, "screenmode") == 0)
 		settings->screen_mode = value[0] != 0 ? strtoul(value, NULL, 0) : SETTINGS_WORKBENCH_MODE;
 	else if (strcmp(name, "playlistwindow") == 0)
@@ -228,6 +230,7 @@ void settings_load(struct settings *settings)
 	    .subtitle_size = SUBTITLE_SIZE_NORMAL,
 	    .subtitle_distance = SUBTITLE_DISTANCE_NORMAL,
 	    .screen_mode = SETTINGS_WORKBENCH_MODE,
+	    .overlay = TRUE,
 	    .read_ahead = ENGINE_READ_AHEAD_DEFAULT,
 	};
 	FILE *file = fopen(files[0], "r");
@@ -260,6 +263,7 @@ static void settings_write(const struct settings *settings, FILE *file)
 		fprintf(file, "%s=%s\n", texts[i].name, (const char *)settings + texts[i].offset);
 	fprintf(file, "shared=%d\n", settings->shared != 0);
 	fprintf(file, "trustall=%d\n", settings->trust_all != 0);
+	fprintf(file, "overlay=%d\n", settings->overlay != 0);
 	if (settings->screen_mode == SETTINGS_WORKBENCH_MODE)
 		fprintf(file, "screenmode=\n");
 	else

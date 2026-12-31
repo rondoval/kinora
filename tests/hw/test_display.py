@@ -134,7 +134,8 @@ def test_the_full_screen_controls_are_in_every_part(player, device, material):
 
 def test_the_full_screen_pointer_shows_only_while_the_film_stands_still(player, device, material):
     """In full screen the pointer stays hidden while the film plays, the controls up or not: the picture flips under
-    it, and VideoCore.card would move it a blank after the picture. Paused, it shows, and stays when the controls go."""
+    it, and VideoCore.card would move it a blank after the picture. Paused, it shows, and stays when the controls go.
+    With the picture on the display's overlay nothing flips, and the pointer shows all the time."""
     _, height = screen_size(device)
     player.start(material.ram(films.FILM))
     player.playing_at(1000)
@@ -142,7 +143,8 @@ def test_the_full_screen_pointer_shows_only_while_the_film_stands_still(player, 
     time.sleep(1)
     device.ami.input_move(700, height // 2)                     # the controls come up
     time.sleep(1)
-    assert not player.status().pointer, "the pointer shows while the film plays"
+    overlay = player.rexx("OVERLAY").split()[2] == "1"
+    assert player.status().pointer == overlay, f"the pointer while the film plays, on the overlay: {overlay}"
     player.rexx("PAUSE")
     device.ami.input_move(720, height // 2)                     # the controls stay up
     player.wait_for(lambda s: s.pointer, 2, "the pointer shown while the film stands still")
@@ -150,7 +152,7 @@ def test_the_full_screen_pointer_shows_only_while_the_film_stands_still(player, 
     assert player.status().pointer, "the pointer went with the controls, the film standing still"
     player.rexx("PLAY")
     device.ami.input_move(740, height // 2)
-    player.wait_for(lambda s: not s.pointer, 2, "the pointer hidden again while the film plays")
+    player.wait_for(lambda s: s.pointer == overlay, 2, "the pointer as before the pause while the film plays")
     assert player.rexx("FULLSCREEN") == "0"
 
 
@@ -170,6 +172,57 @@ def test_quitting_on_the_full_screen_leaves_the_workbench_as_it_was(player, devi
         after = screen.screenshot(device, corner, name=f"workbench{quit_number}").astype(int)
         same = float((np.abs(after - before).max(axis=2) < 30).mean())
         assert same > 0.97, f"quit {quit_number}: {same:.2f} of the Workbench's corner is as before"
+
+
+def test_the_full_screen_uses_the_displays_overlay_only_where_there_is_one(player, material):
+    """OVERLAY says the setting, whether this machine's display has an overlay (a VideoCore.card with
+    videoplane.resource, and hvs.codec) and whether the picture is shown on it now, here on the full screen.  Without one the setting
+    does nothing; with one, a film the overlay does not take gets the screen the decoder writes into.  Either way the
+    film goes on playing on the full screen, and with OVERLAY OFF the overlay is not used."""
+    player.start(material.ram(films.FILM))
+    player.playing_at(1000)
+    before = player.rexx("OVERLAY").split()[0]
+    try:
+        setting, usable, _ = player.rexx("OVERLAY ON").split()
+        assert setting == "1", "the setting was not taken"
+        assert player.rexx("FULLSCREEN") == "1"
+        position = player.status().position_ms
+        player.playing_at(position + 2000)
+        shown = player.rexx("OVERLAY").split()[2]
+        assert usable == "1" or shown == "0", "a full screen on an overlay the display does not have"
+        assert player.rexx("FULLSCREEN") == "0"
+        assert player.rexx("OVERLAY OFF").split() == ["0", usable, "0"]
+        assert player.rexx("FULLSCREEN") == "1"
+        position = player.status().position_ms
+        player.playing_at(position + 2000)
+        assert player.rexx("OVERLAY").split()[2] == "0", "the overlay is used though the setting is off"
+        assert player.rexx("FULLSCREEN") == "0"
+    finally:
+        player.rexx("OVERLAY " + ("ON" if before == "1" else "OFF"))
+
+
+def test_the_window_uses_the_overlay_while_nothing_covers_the_picture(player, device, material):
+    """With an overlay and the setting on, a film opened in the window goes onto the display's plane, and plays on.
+    With the setting off the picture leaves the plane at once and is copied into the window, as on a machine without
+    an overlay, where nothing of this happens.  Kinora's window must lie open on its screen for this: a window over
+    the picture keeps it off the overlay, and what such a window does is not tried here."""
+    player.start(material.ram(films.FILM))
+    player.playing_at(1000)
+    before = player.rexx("OVERLAY").split()[0]
+    try:
+        usable = player.rexx("OVERLAY ON").split()[1]
+        player.open(material.ram(films.FILM))                   # the setting counts for the films opened from now on
+        player.playing_at(1000)
+        assert player.rexx("OVERLAY").split()[2] == usable, "the window's picture is not where the display's overlay says"
+        _, shown = player.advance(2)
+        assert shown >= 2 * films.FRAME_RATE * 3 // 5, f"on the overlay: {shown} pictures in 2 s"
+        player.rexx("OVERLAY OFF")
+        time.sleep(1)
+        assert player.rexx("OVERLAY").split()[2] == "0", "the overlay is used though the setting is off"
+        _, shown = player.advance(2)
+        assert shown >= 2 * films.FRAME_RATE * 3 // 5, f"copied into the window: {shown} pictures in 2 s"
+    finally:
+        player.rexx("OVERLAY " + ("ON" if before == "1" else "OFF"))
 
 
 def full_screen_at(player, device, width: int, why: str) -> None:
@@ -205,3 +258,25 @@ def test_the_full_screen_takes_the_mode_chosen_or_else_the_workbenchs(player, de
     player.playing_at(1000)
     assert player.rexx("SCREENMODE").split() == ["0x00000000", workbench]
     full_screen_at(player, device, width, "a mode that cannot be used")
+
+
+def test_a_film_stopped_on_the_overlay_stands_at_its_start(player, material):
+    """STOP on the overlay, several times: the film stands at its start each time.  While a film stands still on the
+    overlay the player holds every frame of the decoder, which then has pictures decoded and no frame for them; such a
+    picture once came out after the move to the start, was shown as the first one there, and took the film's time to
+    its own, a second or two on."""
+    player.start(material.ram(films.FILM))
+    player.playing_at(1000)
+    before = player.rexx("OVERLAY").split()[0]
+    try:
+        player.rexx("OVERLAY ON")
+        player.open(material.ram(films.FILM))                   # the setting counts for the films opened from now on
+        for stop in range(8):
+            player.rexx("PLAY")
+            player.playing_at(1200)
+            player.rexx("STOP")
+            time.sleep(1.5)                                     # the first picture shown says where the film stands
+            stopped = player.status()
+            assert stopped.state == "PAUSED" and stopped.position_ms < 1000, f"stop {stop}: at {stopped}"
+    finally:
+        player.rexx("OVERLAY " + ("ON" if before == "1" else "OFF"))

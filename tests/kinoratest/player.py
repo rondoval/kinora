@@ -17,6 +17,7 @@ PLACE = re.compile(rb"^recentfilm=\d+ ")                # a recent film's line, 
 # the settings that are the user's taste, by their lines' starts: how subtitles look, the languages, the network, the screen
 CHOICES = (b"subtitlesize=", b"subtitledistance=", b"font=", b"audiolanguages=", b"subtitlelanguages=", b"readahead=",
            b"trustall=", b"screenmode=")
+OVERLAY = b"overlay="
 STATES = ("EMPTY", "PAUSED", "PLAYING", "ENDED", "OPENING")
 # ENGINE_ERR_* of player/engine/engine.h, as the port answers them: "0" for a command that went well
 ERR_FILE, ERR_VIDEO, ERR_SEEK, ERR_FORMAT, ERR_NETWORK, ERR_ENDED = "-2", "-4", "-5", "-6", "-7", "-8"
@@ -25,8 +26,11 @@ ERR_FILE, ERR_VIDEO, ERR_SEEK, ERR_FORMAT, ERR_NETWORK, ERR_ENDED = "-2", "-4", 
 def settings_to_test_with(kept: bytes) -> bytes:
     """The machine's settings as the tests need them: the lines of CHOICES left out, which gives Kinora's own values, and
     no place a film was left at (the number a recentfilm= line starts with, made 0), or the next test's film would ask
-    whether to go on from there. What belongs to the machine stays: the sound's unit, the volume, the windows."""
-    lines = [line for line in kept.splitlines(keepends=True) if not line.startswith(CHOICES)]
+    whether to go on from there. What belongs to the machine stays: the sound's unit, the volume, the windows.
+    The display's overlay is off: the tests read the picture from the screen's bitmap, where an overlay's picture is
+    not, and the tests of the overlay turn it on themselves."""
+    lines = [line for line in kept.splitlines(keepends=True) if not line.startswith(CHOICES + (OVERLAY,))]
+    lines.append(OVERLAY + b"0\n")
     return b"".join(PLACE.sub(b"recentfilm=0 ", line) for line in lines)
 
 
@@ -63,7 +67,7 @@ class Status:
     dropped: int
     error: int
     full_screen: bool
-    pointer: bool       # the full screen shows the pointer: the strip up, the film not playing
+    pointer: bool       # the full screen shows the pointer: the film not playing, or the picture on the overlay
 
 
 @dataclass

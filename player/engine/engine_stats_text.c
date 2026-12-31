@@ -266,7 +266,7 @@ static void line_codecs(struct engine *engine, struct text *text)
 	if (engine->video_decoder != NULL)
 	{
 		text_add(text, " video %s", engine->video_backend);
-		if (engine->video_converter[0] != 0)
+		if (engine->video_converter[0] != 0 && !display_on_plane(engine->display))
 			text_add(text, ", converted by %s", engine->video_converter);
 	}
 	if (engine->audio_decoder != NULL)
@@ -405,6 +405,8 @@ static void line_frame(struct engine *engine, struct text *text)
 	ULONG parts = display_parts(engine->display);
 	if (parts != 0)
 		text_add(text, ", a screen of %lu parts", (unsigned long)parts);
+	if (display_on_plane(engine->display))
+		text_add(text, ", on the overlay");
 	text_add(text, "\n");
 }
 

@@ -56,7 +56,7 @@ static ULONG part_rows(const struct display *display)
  */
 static ULONG foot_bytes(const struct display *display)
 {
-	return display->place.foot > 0 ? (ULONG)display->place.foot * (ULONG)display->bitmap.BytesPerRow : 0;
+	return display->place.foot > 0 ? (ULONG)display->place.foot * (ULONG)display->screen.bitmap.BytesPerRow : 0;
 }
 
 /**
@@ -69,10 +69,10 @@ static ULONG foot_bytes(const struct display *display)
  */
 static void foot_carry(struct display *display)
 {
-	ULONG pitch = (ULONG)display->bitmap.BytesPerRow;
-	UBYTE *first = (UBYTE *)display->bitmap.Memory + (ULONG)display->place.height * pitch;
-	for (ULONG part = 1; part < display->part_count; part++)
-		CopyMem(display->foot_kept, first + part * part_rows(display) * pitch, foot_bytes(display));
+	ULONG pitch = (ULONG)display->screen.bitmap.BytesPerRow;
+	UBYTE *first = (UBYTE *)display->screen.bitmap.Memory + (ULONG)display->place.height * pitch;
+	for (ULONG part = 1; part < display->screen.part_count; part++)
+		CopyMem(display->screen.foot_kept, first + part * part_rows(display) * pitch, foot_bytes(display));
 }
 
 /**
@@ -89,17 +89,17 @@ static void foot_refresh(struct display *display)
 {
 	ULONG bytes = foot_bytes(display);
 	VCTime now = clock_wall();
-	if (display->foot_fresh == NULL || (display->foot_kept != NULL && now - display->foot_read_at < FOOT_TIME))
+	if (display->screen.foot_fresh == NULL || (display->screen.foot_kept != NULL && now - display->screen.foot_read_at < FOOT_TIME))
 		return;
 
-	display->foot_read_at = now;
-	CopyMem((UBYTE *)display->bitmap.Memory + (ULONG)display->place.height * (ULONG)display->bitmap.BytesPerRow, display->foot_fresh, bytes);
-	if (display->foot_kept != NULL && memcmp(display->foot_kept, display->foot_fresh, bytes) == 0)
+	display->screen.foot_read_at = now;
+	CopyMem((UBYTE *)display->screen.bitmap.Memory + (ULONG)display->place.height * (ULONG)display->screen.bitmap.BytesPerRow, display->screen.foot_fresh, bytes);
+	if (display->screen.foot_kept != NULL && memcmp(display->screen.foot_kept, display->screen.foot_fresh, bytes) == 0)
 		return;
 
-	UBYTE *kept = display->foot_kept != NULL ? display->foot_kept : AllocVec(bytes, MEMF_ANY);
-	display->foot_kept = display->foot_fresh;
-	display->foot_fresh = kept;
+	UBYTE *kept = display->screen.foot_kept != NULL ? display->screen.foot_kept : AllocVec(bytes, MEMF_ANY);
+	display->screen.foot_kept = display->screen.foot_fresh;
+	display->screen.foot_fresh = kept;
 	foot_carry(display);
 }
 
@@ -115,13 +115,13 @@ static void part_scroll_to(struct display *display, LONG part)
 	TRACE_T0(asked);
 	ScrollVPort(port);
 	TRACE_ADD(TRACE_FLIP, asked);
-	display->flip_done_at = clock_wall();
+	display->screen.flip_done_at = clock_wall();
 }
 
 /**
  * flipper_entry() - The flipper process: scroll to the part asked for, tell the engine, until told to end.
  *
- * Ctrl-F asks for display->flip_to; Ctrl-C ends it.
+ * Ctrl-F asks for display->screen.flip_to; Ctrl-C ends it.
  */
 static void flipper_entry(void)
 {
@@ -129,17 +129,17 @@ static void flipper_entry(void)
 	for (;;)
 	{
 		ULONG signals = Wait(SIGBREAKF_CTRL_F | SIGBREAKF_CTRL_C);
-		if ((signals & SIGBREAKF_CTRL_F) != 0 && display->flip_to != NO_PART)
+		if ((signals & SIGBREAKF_CTRL_F) != 0 && display->screen.flip_to != NO_PART)
 		{
-			part_scroll_to(display, display->flip_to);
-			display->flip_to = NO_PART;
+			part_scroll_to(display, display->screen.flip_to);
+			display->screen.flip_to = NO_PART;
 			Signal(display->task, display->signal);
 		}
 		if ((signals & SIGBREAKF_CTRL_C) != 0)
 			break;
 	}
 	Forbid(); /* until the process is gone: the engine frees the display */
-	display->flipper_gone = TRUE;
+	display->screen.flipper_gone = TRUE;
 	Signal(display->task, display->signal);
 }
 
@@ -149,7 +149,7 @@ static void flipper_entry(void)
  */
 static void flip_wait(struct display *display)
 {
-	while (display->flip_to != NO_PART)
+	while (display->screen.flip_to != NO_PART)
 		Wait(display->signal);
 	Signal(display->task, display->signal); /* the engine's loop looks at what else the signal meant */
 }
@@ -166,13 +166,13 @@ static void flip_wait(struct display *display)
 static BOOL bitmap_writable(const struct display *display, struct BitMap *bitmap, struct display_refusal *refusal)
 {
 	ULONG pixel_bytes = p96GetBitMapAttr(bitmap, P96BMA_BYTESPERPIXEL);
-	ULONG row_pixels = pixel_bytes != 0 ? (ULONG)display->bitmap.BytesPerRow / pixel_bytes : 0;
+	ULONG row_pixels = pixel_bytes != 0 ? (ULONG)display->screen.bitmap.BytesPerRow / pixel_bytes : 0;
 	if (p96GetBitMapAttr(bitmap, P96BMA_ISONBOARD) == 0)
 		return display_refuse(refusal, REFUSAL_OFF_CARD, 0);
 	if (row_pixels == 0 || row_pixels % DISPLAY_ROW_GROUP != 0)
 		return display_refuse(refusal, REFUSAL_ROWS, (LONG)row_pixels);
-	if (((ULONG)display->bitmap.Memory & BYTES_ALIGNED) != 0)
-		return display_refuse(refusal, REFUSAL_ADDRESS, (LONG)display->bitmap.Memory);
+	if (((ULONG)display->screen.bitmap.Memory & BYTES_ALIGNED) != 0)
+		return display_refuse(refusal, REFUSAL_ADDRESS, (LONG)display->screen.bitmap.Memory);
 	return TRUE;
 }
 
@@ -189,10 +189,12 @@ static BOOL bitmap_writable(const struct display *display, struct BitMap *bitmap
  * Return: TRUE, FALSE for a bitmap the decoder cannot write or no flipper;
  * display_close() then frees what was made.
  */
-BOOL screen_open(struct display *display, struct display_refusal *refusal)
+static BOOL screen_open(struct display *display, struct display_refusal *refusal)
 {
+	display->screen.part_leaving = NO_PART;
+	display->screen.part_cooling = NO_PART;
 	struct BitMap *bitmap = display->place.screen->RastPort.BitMap;
-	LONG lock = p96LockBitMap(bitmap, (UBYTE *)&display->bitmap, sizeof(display->bitmap));
+	LONG lock = p96LockBitMap(bitmap, (UBYTE *)&display->screen.bitmap, sizeof(display->screen.bitmap));
 	if (lock == 0)
 		return display_refuse(refusal, REFUSAL_NO_LOCK, 0);
 	p96UnlockBitMap(bitmap, lock); /* a shown bitmap stays where it is */
@@ -201,36 +203,48 @@ BOOL screen_open(struct display *display, struct display_refusal *refusal)
 		return FALSE;
 	if (display->place.height <= 0)
 		return display_refuse(refusal, REFUSAL_TOO_SMALL, 0);
-	display->part_count = (ULONG)display->place.screen->Height / part_rows(display);
-	if (display->part_count > DISPLAY_PARTS)
-		display->part_count = DISPLAY_PARTS;
-	if (display->part_count == 0)
+	display->screen.part_count = (ULONG)display->place.screen->Height / part_rows(display);
+	if (display->screen.part_count > DISPLAY_PARTS)
+		display->screen.part_count = DISPLAY_PARTS;
+	if (display->screen.part_count == 0)
 		return display_refuse(refusal, REFUSAL_TOO_SMALL, 0);
 	if (foot_bytes(display) != 0)
-		display->foot_fresh = AllocVec(foot_bytes(display), MEMF_ANY); /* without it the front's rows show in the first part only */
+		display->screen.foot_fresh = AllocVec(foot_bytes(display), MEMF_ANY); /* without it the front's rows show in the first part only */
 
 	flipper_display = display;
-	display->flipper = CreateNewProcTags(NP_Entry, (ULONG)flipper_entry,
+	display->screen.flipper = CreateNewProcTags(NP_Entry, (ULONG)flipper_entry,
 	                                     NP_Name, (ULONG) "Kinora flipper",
 	                                     NP_Priority, (ULONG)(LONG)(display->task->tc_Node.ln_Pri + 1),
 	                                     NP_StackSize, FLIPPER_STACK,
 	                                     TAG_DONE);
-	return display->flipper != NULL || display_refuse(refusal, REFUSAL_NO_FLIPPER, 0);
+	return display->screen.flipper != NULL || display_refuse(refusal, REFUSAL_NO_FLIPPER, 0);
 }
 
 /**
- * screen_close() - End the flipper.
- * @display: the display, no decoder attached
+ * flipper_end() - End the flipper, and wait until it is gone.
+ * @display: the display, its flipper running
  */
-void screen_close(struct display *display)
+static void flipper_end(struct display *display)
 {
-	if (display->flipper == NULL)
-		return;
-	Signal(&display->flipper->pr_Task, SIGBREAKF_CTRL_C);
-	while (!display->flipper_gone)
+	Signal(&display->screen.flipper->pr_Task, SIGBREAKF_CTRL_C);
+	while (!display->screen.flipper_gone)
 		Wait(display->signal);
-	display->flipper = NULL;
-	Signal(display->task, display->signal);
+	display->screen.flipper = NULL;
+	Signal(display->task, display->signal); /* the engine's loop looks at what else the signal meant */
+}
+
+/**
+ * screen_close() - End the flipper, and free the copies of the front's rows.
+ * @display: the display, no decoder attached; as far as screen_open() got
+ */
+static void screen_close(struct display *display)
+{
+	if (display->screen.flipper != NULL)
+		flipper_end(display);
+	FreeVec(display->screen.foot_kept);
+	FreeVec(display->screen.foot_fresh);
+	display->screen.foot_kept = NULL;
+	display->screen.foot_fresh = NULL;
 }
 
 /**
@@ -245,21 +259,21 @@ void screen_close(struct display *display)
  */
 static BOOL parts_import(struct display *display, struct display_refusal *refusal)
 {
-	ULONG pitch = (ULONG)display->bitmap.BytesPerRow;
-	for (ULONG part = 0; part < display->part_count; part++)
+	ULONG pitch = (ULONG)display->screen.bitmap.BytesPerRow;
+	for (ULONG part = 0; part < display->screen.part_count; part++)
 	{
-		UBYTE *memory = (UBYTE *)display->bitmap.Memory + part * pitch * part_rows(display);
-		display->part_frames[part] = VC_ImportFrame(display->session, VCS_Output, memory);
-		if (display->part_frames[part] == NULL)
+		UBYTE *memory = (UBYTE *)display->screen.bitmap.Memory + part * pitch * part_rows(display);
+		display->screen.part_frames[part] = VC_ImportFrame(display->session, VCS_Output, memory);
+		if (display->screen.part_frames[part] == NULL)
 		{
 			while (part-- > 0)
 			{
-				VC_ReleaseFrame(display->session, display->part_frames[part]);
-				display->part_frames[part] = NULL;
+				VC_ReleaseFrame(display->session, display->screen.part_frames[part]);
+				display->screen.part_frames[part] = NULL;
 			}
 			return display_refuse(refusal, REFUSAL_FRAMES, 0);
 		}
-		display->part_frames[part]->UserData = (APTR)part;
+		display->screen.part_frames[part]->UserData = (APTR)part;
 	}
 	return TRUE;
 }
@@ -292,8 +306,8 @@ static BOOL output_refused(struct display_refusal *refusal, LONG error)
 }
 
 /**
- * screen_attach() - Have the decoder write its pictures into the bitmap's parts.
- * @display: the display, its session and format set
+ * parts_attach() - Have the decoder write its pictures into the bitmap's parts.
+ * @display: the display, its session, format and shape set
  * @refusal: gets why the screen is refused
  *
  * The picture's place in a part is worked out here, centred, in the shape
@@ -304,15 +318,16 @@ static BOOL output_refused(struct display_refusal *refusal, LONG error)
  *
  * Return: TRUE, FALSE when the decoder refused the bitmap.
  */
-BOOL screen_attach(struct display *display, struct display_refusal *refusal)
+static BOOL parts_attach(struct display *display, struct display_refusal *refusal)
 {
 	struct VCRect picture;
 	if (display->place.width <= 0 || display->place.height <= 0 ||
 	    !shape_fit(display, (ULONG)display->place.width, (ULONG)display->place.height, &picture))
 		return display_refuse(refusal, REFUSAL_TOO_SMALL, 0);
-	LONG error = VC_SetAttrsTags(display->session, VCA_OutputFormat, display->format, VCA_OutputWidth,
+	/* converted pictures: the decoder may have given its own, for the overlay */
+	LONG error = VC_SetAttrsTags(display->session, VCA_Unconverted, FALSE, VCA_OutputFormat, display->format, VCA_OutputWidth,
 	                             (ULONG)display->place.width, VCA_OutputHeight, (ULONG)display->place.height,
-	                             VCA_OutputPitch, (ULONG)display->bitmap.BytesPerRow, VCA_DestRect, (ULONG)&picture,
+	                             VCA_OutputPitch, (ULONG)display->screen.bitmap.BytesPerRow, VCA_DestRect, (ULONG)&picture,
 	                             TAG_DONE);
 	if (error != 0)
 		return output_refused(refusal, error);
@@ -320,11 +335,28 @@ BOOL screen_attach(struct display *display, struct display_refusal *refusal)
 		return FALSE;
 	/* the decoder gets every part but the one on display, which it would otherwise write while it is seen; with one
 	   part only it gets that one too, or it would have none to write */
-	BOOL keep_shown = display->part_count > 1;
-	for (ULONG part = 0; part < display->part_count; part++)
-		if (!keep_shown || (LONG)part != display->part_shown)
-			VC_ReleaseFrame(display->session, display->part_frames[part]);
+	BOOL keep_shown = display->screen.part_count > 1;
+	for (ULONG part = 0; part < display->screen.part_count; part++)
+		if (!keep_shown || (LONG)part != display->screen.part_shown)
+			VC_ReleaseFrame(display->session, display->screen.part_frames[part]);
 	return TRUE;
+}
+
+/**
+ * screen_attach() - Have a decoder write its pictures into the screen's parts.
+ * @display: the display, its shape set
+ * @session: the decoder
+ * @codec:   VCC_*: its stream's codec
+ * @refusal: gets why the screen is refused
+ *
+ * Return: TRUE; FALSE with the reason noted and no decoder attached.
+ */
+static BOOL screen_attach(struct display *display, struct VCSession *session, ULONG codec, struct display_refusal *refusal)
+{
+	BOOL attached = decoder_set(display, session, codec) ? parts_attach(display, refusal) : display_refuse(refusal, REFUSAL_FORMAT, 0);
+	if (!attached)
+		display->session = NULL;
+	return attached;
 }
 
 /**
@@ -334,8 +366,8 @@ BOOL screen_attach(struct display *display, struct display_refusal *refusal)
  */
 static void part_give_back(struct display *display, LONG part)
 {
-	if (part != NO_PART && display->part_frames[part] != NULL)
-		VC_ReleaseFrame(display->session, display->part_frames[part]);
+	if (part != NO_PART && display->screen.part_frames[part] != NULL)
+		VC_ReleaseFrame(display->session, display->screen.part_frames[part]);
 }
 
 /**
@@ -344,20 +376,20 @@ static void part_give_back(struct display *display, LONG part)
  *
  * A flip under way is waited for; the part on display stays on display, though the decoder may write it again.
  */
-void screen_detach(struct display *display)
+static void screen_detach(struct display *display)
 {
 	flip_wait(display);
-	if (display->session != NULL && display->part_count > 1)
+	if (display->session != NULL && display->screen.part_count > 1)
 	{
 		/* the parts kept from the decoder go back to it: it does not make new frames while old ones are out */
-		part_give_back(display, display->part_shown);
-		part_give_back(display, display->part_leaving);
-		part_give_back(display, display->part_cooling);
+		part_give_back(display, display->screen.part_shown);
+		part_give_back(display, display->screen.part_leaving);
+		part_give_back(display, display->screen.part_cooling);
 	}
 	for (ULONG part = 0; part < DISPLAY_PARTS; part++)
-		display->part_frames[part] = NULL;
-	display->part_leaving = NO_PART;
-	display->part_cooling = NO_PART;
+		display->screen.part_frames[part] = NULL;
+	display->screen.part_leaving = NO_PART;
+	display->screen.part_cooling = NO_PART;
 }
 
 /**
@@ -369,12 +401,12 @@ void screen_detach(struct display *display)
  */
 static void flip_settle(struct display *display)
 {
-	if (display->part_leaving == NO_PART || display->flip_to != NO_PART)
+	if (display->screen.part_leaving == NO_PART || display->screen.flip_to != NO_PART)
 		return;
-	part_give_back(display, display->part_cooling);
-	display->part_cooling = display->part_leaving;
-	display->cool_until = display->flip_done_at + COOL_TIME;
-	display->part_leaving = NO_PART;
+	part_give_back(display, display->screen.part_cooling);
+	display->screen.part_cooling = display->screen.part_leaving;
+	display->screen.cool_until = display->screen.flip_done_at + COOL_TIME;
+	display->screen.part_leaving = NO_PART;
 }
 
 /**
@@ -385,20 +417,20 @@ static void flip_settle(struct display *display)
  * The part on display leaves it.  The flipper is asked for the scroll, and
  * the display is busy until it is done.
  */
-void screen_show(struct display *display, struct VCFrame *frame)
+static void screen_show(struct display *display, struct VCFrame *frame)
 {
 	LONG part = (LONG)frame->UserData;
-	if (display->part_count == 1)
+	if (display->screen.part_count == 1)
 	{
 		VC_ReleaseFrame(display->session, frame);
 		return;
 	}
 	flip_settle(display); /* the flip before this one, if nothing looked since it was done */
 	foot_refresh(display);
-	display->part_leaving = display->part_shown;
-	display->part_shown = part;
-	display->flip_to = part;
-	Signal(&display->flipper->pr_Task, SIGBREAKF_CTRL_F);
+	display->screen.part_leaving = display->screen.part_shown;
+	display->screen.part_shown = part;
+	display->screen.flip_to = part;
+	Signal(&display->screen.flipper->pr_Task, SIGBREAKF_CTRL_F);
 }
 
 /**
@@ -409,7 +441,7 @@ void screen_show(struct display *display, struct VCFrame *frame)
  *
  * Return: the microseconds after which to call again: until the cooling part is cooled or the rows are due; 0 for no need.
  */
-VCTime screen_poll(struct display *display)
+static VCTime screen_poll(struct display *display)
 {
 	if (display->session == NULL)
 		return 0;
@@ -420,13 +452,13 @@ VCTime screen_poll(struct display *display)
 		foot_refresh(display);
 		again = FOOT_TIME;
 	}
-	if (display->part_cooling == NO_PART)
+	if (display->screen.part_cooling == NO_PART)
 		return again;
-	VCTime left = display->cool_until - clock_wall();
+	VCTime left = display->screen.cool_until - clock_wall();
 	if (left > 0)
 		return again != 0 && again < left ? again : left;
-	part_give_back(display, display->part_cooling);
-	display->part_cooling = NO_PART;
+	part_give_back(display, display->screen.part_cooling);
+	display->screen.part_cooling = NO_PART;
 	return again;
 }
 
@@ -434,8 +466,18 @@ VCTime screen_poll(struct display *display)
  * screen_clear() - Make every part black.
  * @display: the display
  */
-void screen_clear(struct display *display)
+static void screen_clear(struct display *display)
 {
 	struct Screen *screen = display->place.screen;
 	p96RectFill(&screen->RastPort, 0, 0, (UWORD)(screen->Width - 1), (UWORD)(screen->Height - 1), 0);
 }
+
+const struct display_way screen_way = {
+    .open = screen_open,
+    .close = screen_close,
+    .attach = screen_attach,
+    .detach = screen_detach,
+    .show = screen_show,
+    .poll = screen_poll,
+    .clear = screen_clear,
+};

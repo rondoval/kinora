@@ -28,7 +28,8 @@
 static LONG handle_open(struct engine *engine, struct engine_message *message)
 {
 	film_unload(engine);
-	video_place(engine, message->with.open.place);
+	if (!video_move(engine, message->with.open.place))
+		video_place(engine, message->with.open.place);
 	return film_load(engine, message->with.open.name, message->with.open.from, message->with.open.keep_playlist);
 }
 
@@ -98,18 +99,20 @@ static LONG handle_volume(struct engine *engine, struct engine_message *message)
  * @message: the command
  *
  * A film that stands still is started again from where it is first, so
- * that the new place gets a picture.  Why a screen is refused, now or once
- * the decoder knows the picture's size, is kept for the front
+ * that the new place gets a picture.  Why a place is refused (a full screen, or
+ * an overlay), now or once the decoder knows the picture's size, is kept for the front
  * (engine_status()).
  *
  * Return: 0, ENGINE_ERR_VIDEO for a place pictures cannot be shown in.
  */
 static LONG handle_place(struct engine *engine, struct engine_message *message)
 {
+	if (video_move(engine, message->with.place))
+		return 0; /* the same overlay, its rows changed or its window moved: the picture on it stays */
 	if (engine->video_decoder != NULL && engine->state != ENGINE_PLAYING)
 		film_reseek(engine); /* before the decoder is told its new frames: it takes no flush between that and making them */
 	video_place(engine, message->with.place);
-	BOOL refused = engine->display == NULL || engine->screen_refusal.reason != REFUSAL_NONE;
+	BOOL refused = engine->display == NULL || engine->place_refusal.reason != REFUSAL_NONE;
 	return refused ? ENGINE_ERR_VIDEO : 0;
 }
 
@@ -142,7 +145,7 @@ static LONG handle_status(struct engine *engine, struct engine_message *message)
 	    .frames_dropped = engine->frames_dropped,
 	    .audio_delay = engine->audio_delay,
 	    .subtitle_delay = engine->subtitle_delay,
-	    .screen_refusal = engine->screen_refusal,
+	    .place_refusal = engine->place_refusal,
 	};
 	ObtainSemaphore(&engine->queue_lock); /* the reader may write the station's name */
 	strcpy(message->with.status->name, open ? engine->station : "");
@@ -360,6 +363,20 @@ static LONG handle_screen(struct engine *engine, struct engine_message *message)
 }
 
 /**
+ * handle_overlay() - COMMAND_OVERLAY: whether the front may name the display's overlay, from the next open on
+ * (video_open()).
+ * @engine:  the engine
+ * @message: the command
+ *
+ * Return: 0.
+ */
+static LONG handle_overlay(struct engine *engine, struct engine_message *message)
+{
+	engine->overlay = message->with.overlay;
+	return 0;
+}
+
+/**
  * handle_languages() - COMMAND_LANGUAGES: the languages preferred for the tracks, from the next open on.
  * @engine:  the engine
  * @message: the command
@@ -412,6 +429,7 @@ static LONG (*const handlers[COMMAND_END])(struct engine *engine, struct engine_
     [COMMAND_FAILURE]       = handle_failure,
     [COMMAND_NETWORK]       = handle_network,
     [COMMAND_SCREEN]        = handle_screen,
+    [COMMAND_OVERLAY]       = handle_overlay,
     [COMMAND_LANGUAGES]     = handle_languages,
     [COMMAND_PLAYLIST]      = handle_playlist,
 };

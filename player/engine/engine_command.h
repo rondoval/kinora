@@ -36,6 +36,7 @@ enum engine_command
 	COMMAND_FAILURE,
 	COMMAND_NETWORK,
 	COMMAND_SCREEN,
+	COMMAND_OVERLAY,
 	COMMAND_LANGUAGES,
 	COMMAND_PLAYLIST,
 	COMMAND_END, /* end the task.  The last: the commands before it index engine_command.c's table */
@@ -115,6 +116,7 @@ union engine_arguments
 		ULONG width;  /* the full screen's pixels */
 		ULONG height; /* and rows */
 	} screen; /* COMMAND_SCREEN */
+	BOOL overlay; /* COMMAND_OVERLAY: the front may name the display's overlay as the pictures' place */
 	struct
 	{
 		CONST_STRPTR audio;     /* the audio track's languages preferred */

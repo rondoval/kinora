@@ -91,7 +91,7 @@ void film_play_from(struct gui *gui, ULONG index, VCTime from)
 	full_screen_size(gui, &screen_width, &screen_height);
 	engine_screen(gui->engine, screen_width, screen_height); /* of an HLS film's picture sizes, none larger is chosen */
 	struct display_place place;
-	picture_place(gui, &place);
+	place_for_film(gui, &place);
 	engine_open(gui->engine, (CONST_STRPTR)gui->film_name, &place, from, !film->listed);
 	engine_play(gui->engine, TRUE);
 	gui->film_opening = TRUE;

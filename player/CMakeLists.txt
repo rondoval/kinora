@@ -33,6 +33,9 @@ add_executable(Kinora
     display/display_format.c
     display/display_window.c
     display/display_screen.c
+    display/display_layer.c
+    display/display_plane.c
+    display/display_box.c
     display/display_refusal.c
     subtitles/subtitles.c
     subtitles/subtitles_cues.c
@@ -47,6 +50,7 @@ add_executable(Kinora
     gui/gui_controls.c
     gui/gui_input.c
     gui/gui_menu.c
+    gui/gui_place.c
     gui/gui_screen.c
     gui/gui_playlist_window.c
     gui/gui_settings_window.c

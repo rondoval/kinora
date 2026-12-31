@@ -359,7 +359,7 @@ static void run_title(struct gui *gui, const char *argument, char *result)
  * @gui:      the front
  * @argument: unused
  * @result:   gets "state position_ms duration_ms width height shown dropped error fullscreen pointer": pointer 1 while the
- *            full screen shows the pointer (the film not playing)
+ *            full screen shows the pointer (the film not playing, or the picture on the overlay)
  */
 static void run_status(struct gui *gui, const char *argument, char *result)
 {
@@ -370,7 +370,7 @@ static void run_status(struct gui *gui, const char *argument, char *result)
 	sprintf(result, "%s %ld %ld %lu %lu %lu %lu %ld %d %d", state_words[status.state],
 	        (long)(status.position / MICROSECONDS_PER_MILLISECOND), duration, (unsigned long)status.width,
 	        (unsigned long)status.height, (unsigned long)status.frames_shown, (unsigned long)status.frames_dropped,
-	        (long)status.error, gui->screen != NULL, gui->screen != NULL && !gui->film_playing);
+	        (long)status.error, gui->screen != NULL, full_screen_pointer_shown(gui));
 }
 
 /**

@@ -97,8 +97,8 @@ struct engine_status
 	char name[ENGINE_TEXT_SIZE];  /* a radio station's name, empty for none */
 	char title[ENGINE_TEXT_SIZE]; /* what plays now: a radio's title, or a file's own; empty for none */
 	ULONG title_count;            /* how often the title changed since the open */
-	struct display_refusal screen_refusal; /* why the full screen named last (engine_place()) does not take the pictures,
-	                                          now or since; REFUSAL_NONE while it does, and for a window */
+	struct display_refusal place_refusal; /* why the place named last (engine_place()), a full screen or an overlay, does not take
+	                                         the pictures, now or since; REFUSAL_NONE while it does, and for pictures copied into a window */
 };
 
 #define STATISTICS_TEXT_SIZE 1024 /* the statistics as text, with its NUL */
@@ -161,6 +161,7 @@ void engine_statistics(struct engine *engine, BOOL panel, char *text, ULONG room
 
 void engine_network(struct engine *engine, ULONG read_ahead, BOOL trust_all);
 void engine_screen(struct engine *engine, ULONG width, ULONG height);
+void engine_overlay(struct engine *engine, BOOL overlay);
 void engine_languages(struct engine *engine, CONST_STRPTR audio, CONST_STRPTR subtitles);
 
 #endif /* KINORA_ENGINE_H */

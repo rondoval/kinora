@@ -150,6 +150,11 @@ static BOOL gadgets_make(struct gui *gui)
 	                                                   GA_Disabled, as_workbench, GETSCREENMODE_TitleText, (ULONG) "Full-screen mode",
 	                                                   GETSCREENMODE_DisplayID, full_screen_mode(gui),
 	                                                   GETSCREENMODE_FilterFunc, (ULONG)&gui->settings_window.mode_filter, TAG_END);
+	/* greyed out where the display has no overlay: an older VideoCore.card, or none of the VideoCore's displays */
+	gadgets[SETTING_OVERLAY] = (struct Gadget *)NewObject(CHECKBOX_GetClass(), NULL, GA_ID, SETTING_OVERLAY, GA_RelVerify, TRUE,
+	                                                      GA_Text, (ULONG) "Show the picture on the display's overlay",
+	                                                      GA_Selected, settings->overlay, GA_Disabled,
+	                                                      (ULONG)!display_overlay_usable(), TAG_END);
 	gadgets[SETTING_AUDIO_LANGUAGES] = languages_gadget_make(SETTING_AUDIO_LANGUAGES, settings->audio_languages);
 	gadgets[SETTING_SUBTITLE_LANGUAGES] = languages_gadget_make(SETTING_SUBTITLE_LANGUAGES, settings->subtitle_languages);
 	gadgets[SETTING_SAVE] = button_make(SETTING_SAVE, (CONST_STRPTR) "Save");
@@ -182,7 +187,8 @@ static Object *root_make(struct Gadget **gadgets)
 	};
 	const struct TagItem screen[] = {
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_AS_WORKBENCH]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Screen mode")},
-	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_MODE]}, {TAG_DONE, 0},
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_MODE]},
+	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_OVERLAY]}, {TAG_DONE, 0},
 	};
 	const struct TagItem network[] = {
 	    {LAYOUT_AddChild, (ULONG)gadgets[SETTING_READ_AHEAD]}, {CHILD_Label, (ULONG)label_make((CONST_STRPTR) "Read ahead")},
@@ -255,6 +261,7 @@ static void settings_copy_back(struct settings *now, const struct settings *befo
 	now->subtitle_size = before->subtitle_size;
 	now->subtitle_distance = before->subtitle_distance;
 	now->screen_mode = before->screen_mode;
+	now->overlay = before->overlay;
 	now->read_ahead = before->read_ahead;
 	now->trust_all = before->trust_all;
 	strcpy(now->audio_languages, before->audio_languages);
@@ -281,6 +288,7 @@ static void settings_put_back(struct gui *gui, const struct settings *before)
 	languages_set(gui, ENGINE_TRACK_AUDIO, (CONST_STRPTR)before->audio_languages);
 	languages_set(gui, ENGINE_TRACK_SUBTITLE, (CONST_STRPTR)before->subtitle_languages);
 	network_set(gui, before->read_ahead, before->trust_all);
+	overlay_set(gui, before->overlay);
 	if (before->audio_unit != now->audio_unit || before->shared != now->shared)
 		unit_set(gui, before->audio_unit, before->shared);
 	if (strcmp(before->font, now->font) != 0)
@@ -326,6 +334,7 @@ void settings_window_show(struct gui *gui)
 	gadget_set(gadgets[SETTING_AS_WORKBENCH], window->window, GA_Selected, (ULONG)as_workbench);
 	gadget_set(gadgets[SETTING_MODE], window->window, GETSCREENMODE_DisplayID, full_screen_mode(gui));
 	gadget_set(gadgets[SETTING_MODE], window->window, GA_Disabled, (ULONG)as_workbench);
+	gadget_set(gadgets[SETTING_OVERLAY], window->window, GA_Selected, (ULONG)(settings->overlay != 0));
 	gadget_set(gadgets[SETTING_READ_AHEAD], window->window, SLIDER_Level, settings->read_ahead);
 	gadget_set(gadgets[SETTING_TRUST_ALL], window->window, GA_Selected, (ULONG)(settings->trust_all != 0));
 	gadget_set(gadgets[SETTING_AUDIO_LANGUAGES], window->window, STRINGA_TextVal, (ULONG)settings->audio_languages);
@@ -441,6 +450,34 @@ static BOOL network_used(struct gui *gui, ULONG id, ULONG value)
 }
 
 /**
+ * overlay_used() - Act on the overlay's checkbox, in the group of the full screen.
+ * @gui:   the front, the window open
+ * @id:    the gadget's number
+ * @value: the checkbox's state
+ *
+ * Return: TRUE if the gadget was that one.
+ */
+static BOOL overlay_used(struct gui *gui, ULONG id, ULONG value)
+{
+	if (id == SETTING_OVERLAY)
+		overlay_set(gui, value != 0);
+	return id == SETTING_OVERLAY;
+}
+
+/**
+ * value_used() - Act on a gadget that sets a value at once: a slider, a checkbox, the sound unit's chooser.
+ * @gui:   the front, the window open
+ * @id:    the gadget's number
+ * @value: its value
+ *
+ * Return: TRUE if the gadget was one of them.
+ */
+static BOOL value_used(struct gui *gui, ULONG id, ULONG value)
+{
+	return look_used(gui, id, value) || network_used(gui, id, value) || overlay_used(gui, id, value);
+}
+
+/**
  * languages_used() - Act on a line of languages preferred: Return or Tab took what was typed.
  * @gui: the front, the window open
  * @id:  the gadget's number
@@ -464,12 +501,12 @@ static void setting_used(struct gui *gui, ULONG id)
 {
 	static const Tag value_tags[SETTING_COUNT] = {
 	    [SETTING_UNIT] = CHOOSER_Selected, [SETTING_SHARED] = GA_Selected, [SETTING_SIZE] = SLIDER_Level, [SETTING_DISTANCE] = SLIDER_Level,
-	    [SETTING_READ_AHEAD] = SLIDER_Level, [SETTING_TRUST_ALL] = GA_Selected,
+	    [SETTING_READ_AHEAD] = SLIDER_Level, [SETTING_TRUST_ALL] = GA_Selected, [SETTING_OVERLAY] = GA_Selected,
 	};
 	ULONG value = 0;
 	if (id < SETTING_COUNT && value_tags[id] != 0)
 		GetAttr(value_tags[id], (Object *)gui->settings_window.gadgets[id], &value);
-	if (look_used(gui, id, value) || network_used(gui, id, value) || languages_used(gui, id))
+	if (value_used(gui, id, value) || languages_used(gui, id))
 		return;
 	if (id == SETTING_AS_WORKBENCH || id == SETTING_MODE)
 		mode_chosen(gui, id == SETTING_MODE);

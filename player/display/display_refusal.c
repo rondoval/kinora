@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * display_refusal.c - the sentence that says why a full screen does not take the pictures (display_refusal.h).
+ * display_refusal.c - the sentence that says why a full screen or an overlay does not take the pictures (display_refusal.h).
  */
 #include <stdio.h>
 
@@ -52,6 +52,8 @@ static const struct refusal_sentence sentences[] = {
                              "raise gpu_mem in config.txt",
      VALUE_NONE, ""},
     {REFUSAL_DECODER_ERROR, "The decoder failed when told of the screen", VALUE_ERROR, ""},
+    {REFUSAL_OVERLAY, "The display's overlay did not take the decoder's pictures", VALUE_ERROR, ""},
+    {REFUSAL_COVERED, "Something covers the picture, which the display's overlay cannot show then", VALUE_NONE, ""},
 };
 
 /**

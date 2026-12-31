@@ -22,7 +22,7 @@ open.
 | `demuxer.library`, `audiocodec.library` | `LIBS:` |
 | `ffmpegaudio.codec` | `LIBS:audiocodec/` |
 | the video libraries: `videocodec.library` | `LIBS:` |
-| their codec drivers: `videocore.codec`, `rpivid.codec`, `pisp.codec`, `ffmpegvideo.codec` | `LIBS:videocodec/` |
+| their codec drivers: `videocore.codec`, `rpivid.codec`, `pisp.codec`, `hvs.codec`, `ffmpegvideo.codec` | `LIBS:videocodec/` |
 | `VCInfo`, which checks the video libraries | `C:` |
 | `vcjpeg.datatype`, faster JPEG pictures in every program (not on a Pi 5) | `SYS:Classes/DataTypes/` and `SYS:Storage/DataTypes/`, if wanted |
 | `VCGrab`, a screen recorder (not on a Pi 5) | `SYS:Tools/Commodities/`, if wanted |
@@ -180,11 +180,15 @@ Project > Settings... opens the settings:
 |---|---|
 | Sound | the AHI unit, and whether to share it with other programs; the languages of the audio track preferred, best first (`pol, eng`) |
 | Subtitles | the font file (the Kinora's button goes back to Kinora's own), the size (50 to 200 %), the distance from the picture's foot (0 to 30 % of its height); the languages preferred, which shows the film's subtitles in the first it has (with none, subtitles stay off unless a `.srt` file lies beside the film) |
-| Full screen | the Workbench's screen mode, or one of the modes Kinora can show in |
+| Full screen | the Workbench's screen mode, or one of the modes Kinora can show in; experimental: whether the picture is shown on the display's overlay, in the window too |
 | Network | how far a film over the network is read ahead (2 to 60 seconds, from the next open or move); whether a server's certificate that does not verify is accepted (an HTTPS server with a certificate of its own, as on a NAS) |
 
 What you change shows at once; pause the film to judge the subtitles. Save keeps the settings
 for later runs, Cancel puts back the ones the window opened with.
+
+The overlay is experimental. It needs a special `VideoCore.card`, which is not part of Emu68
+and may never be; without it the setting is greyed out. With it the Pi's display scales the picture and
+converts its colours, which lets a 10-bit 4K film play at its full rate on a Pi 4 or CM4.
 
 Kinora plays 7.1 where the unit's mode in AHI's prefs is a 7.1 one, and stereo otherwise.
 While a film is loaded Kinora holds the unit's sound hardware, so other programs may not be
@@ -261,6 +265,7 @@ Kinora's ARexx port is `KINORA`. Its commands: `PLAY`, `PAUSE`, `STOP`, `SEEK <m
 | `AUDIOLANGUAGES [list\|NONE]`, `SUBTITLELANGUAGES [list\|NONE]` | the languages preferred, best first (`pol, eng`): the setting, set first with a list; from the next film on |
 | `SUBTITLESIZE [percent]`, `SUBTITLEDISTANCE [percent]` | the subtitles' size and distance from the edge, set with a number |
 | `SCREENMODE [WORKBENCH\|id]` | the full screen's mode: the setting and the mode it opens in |
+| `OVERLAY [ON\|OFF]` | experimental (needs a special `VideoCore.card`): whether the picture is shown on the display's overlay: three numbers, each 1 or 0: the setting, whether this machine has an overlay, whether the picture is on it now |
 | `SETTINGS [SAVE\|CANCEL]` | opens the settings window; with a word, does what its button does |
 
 Answers come in `RESULT`.
@@ -305,7 +310,7 @@ DejaVu Sans comes with its own licence
 The video libraries are repositories of their own, built from the submodules
 `external/videocodec-library` and `external/rpivid-codec`:
 
-- `videocodec.library`, `videocore.codec`, `pisp.codec`, `vcjpeg.datatype`, `VCInfo` and
+- `videocodec.library`, `videocore.codec`, `pisp.codec`, `hvs.codec`, `vcjpeg.datatype`, `VCInfo` and
   `VCGrab` are under the BSD 3-Clause License
   ([videocodec-library](https://github.com/rondoval/videocodec-library)). They hold code from
   Broadcom's userland and libvpx, under the same licence, and from Raspberry Pi's libpisp,

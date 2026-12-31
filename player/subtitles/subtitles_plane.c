@@ -7,6 +7,9 @@
  * whose bytes are the greys to write into the picture; a 0 leaves the
  * picture's pixel as it is.  So a plane goes into a frame with writes alone:
  * nothing is read back, since reading video memory is what costs.
+ *
+ * A frame is the picture's own, or a layer that lies over the pictures
+ * (PIXEL_LAYER32): there each pixel says whether it hides the picture.
  */
 #include <string.h>
 
@@ -15,6 +18,9 @@
 #define COVERED 128u             /* coverage from which a pixel belongs to the text */
 #define GREY_DARKEST 1u          /* a mask's black: 0 says "not the text's" */
 #define GREY_TO_LONG 0x01010101u /* a grey times this: the same byte in all four of a long word */
+#define GREY_TO_THREE 0x01010100u /* a grey times this: the same byte in the first three */
+#define HIDES_ALL 0xffu          /* a layer's fourth byte: the pixel hides the picture */
+#define HIDES_MOST 0xc8u         /* and for the box behind the statistics: about a fifth of the picture shows through */
 #define RUN_CHUNK 256u           /* pixels of a run made in Fast RAM before one copy into the frame */
 
 /**
@@ -67,19 +73,38 @@ void mask_make(const struct plane *text_plane, struct plane *outline_plane)
 }
 
 /**
+ * pixel_bytes() - The bytes of a pixel of a kind.
+ * @kind: the kind
+ *
+ * Return: the bytes, 0 for PIXEL_NONE.
+ */
+static inline ULONG pixel_bytes(enum pixel_kind kind)
+{
+	static const UBYTE bytes[] = {[PIXEL_NONE] = 0, [PIXEL_RGB16] = 2, [PIXEL_RGB24] = 3, [PIXEL_RGB32] = 4, [PIXEL_LAYER32] = 4,
+	                              [PIXEL_PANEL32] = 4};
+	return bytes[kind];
+}
+
+/**
  * pixel_put() - Write a grey into a pixel.
  * @pixel: the pixel, on a long word for 4 bytes
  * @grey:  0 for black to 255 for white
- * @bytes: the pixel's bytes: 2 for R5G6B5 with the low byte first, else a byte a channel
+ * @kind:  the pixel's kind, not PIXEL_NONE
  */
-static inline void pixel_put(UBYTE *pixel, UBYTE grey, ULONG bytes)
+static inline void pixel_put(UBYTE *pixel, UBYTE grey, enum pixel_kind kind)
 {
-	switch (bytes)
+	switch (kind)
 	{
-	case 4:
+	case PIXEL_LAYER32:
+		*(ULONG *)pixel = grey != 0 ? grey * GREY_TO_THREE | HIDES_ALL : 0;
+		return;
+	case PIXEL_PANEL32:
+		*(ULONG *)pixel = grey * GREY_TO_THREE | (grey > PANEL_BOX_GREY ? HIDES_ALL : HIDES_MOST);
+		return;
+	case PIXEL_RGB32:
 		*(ULONG *)pixel = grey * GREY_TO_LONG;
 		return;
-	case 3:
+	case PIXEL_RGB24:
 		pixel[0] = pixel[1] = pixel[2] = grey;
 		return;
 	default:
@@ -94,21 +119,22 @@ static inline void pixel_put(UBYTE *pixel, UBYTE grey, ULONG bytes)
  * @to:    the run's first pixel in the frame
  * @greys: its greys, 0 for black to 255 for white
  * @count: how many
- * @bytes: the bytes of a pixel, as pixel_put() takes them
+ * @kind:  the pixels' kind
  *
  * The pixels are made in Fast RAM, RUN_CHUNK at a time, and copied into
  * the frame whole: video memory takes one copy far faster than a store a
  * pixel.
  */
-static void run_put(UBYTE *to, const UBYTE *greys, ULONG count, ULONG bytes)
+static void run_put(UBYTE *to, const UBYTE *greys, ULONG count, enum pixel_kind kind)
 {
 	ULONG made[RUN_CHUNK]; /* a long word a pixel at most */
+	ULONG bytes = pixel_bytes(kind);
 	while (count != 0)
 	{
 		ULONG part = count < RUN_CHUNK ? count : RUN_CHUNK;
 		UBYTE *pixel = (UBYTE *)made;
 		for (ULONG i = 0; i < part; i++, pixel += bytes)
-			pixel_put(pixel, greys[i], bytes);
+			pixel_put(pixel, greys[i], kind);
 		memcpy(to, made, part * bytes);
 		to += part * bytes;
 		greys += part;
@@ -121,14 +147,15 @@ static void run_put(UBYTE *to, const UBYTE *greys, ULONG count, ULONG bytes)
  * @to:    the frame's pixel under the row's first
  * @greys: the row
  * @width: its pixels
- * @bytes: the bytes of a pixel
+ * @kind:  the pixels' kind
  * @whole: write every pixel; else only the runs that are not 0
  */
-static void row_put(UBYTE *to, const UBYTE *greys, ULONG width, ULONG bytes, BOOL whole)
+static void row_put(UBYTE *to, const UBYTE *greys, ULONG width, enum pixel_kind kind, BOOL whole)
 {
+	ULONG bytes = pixel_bytes(kind);
 	if (whole)
 	{
-		run_put(to, greys, width, bytes);
+		run_put(to, greys, width, kind);
 		return;
 	}
 	ULONG x = 0;
@@ -140,7 +167,7 @@ static void row_put(UBYTE *to, const UBYTE *greys, ULONG width, ULONG bytes, BOO
 		while (x < width && greys[x] != 0)
 			x++;
 		if (x > start)
-			run_put(to + start * bytes, greys + start, x - start, bytes);
+			run_put(to + start * bytes, greys + start, x - start, kind);
 	}
 }
 
@@ -148,20 +175,21 @@ static void row_put(UBYTE *to, const UBYTE *greys, ULONG width, ULONG bytes, BOO
  * plane_put() - Write a plane into a frame.
  * @plane: the plane: a mask, or coverage
  * @frame: the frame
- * @bytes: the bytes of one of its pixels
+ * @kind:  the kind of its pixels, not PIXEL_NONE
  * @left:  where in the frame the plane's left edge goes
  * @top:   and its top; a plane that does not fit there is not written
  * @whole: write every pixel, as the grey its byte says; else only those that are not 0
  *
  * Nothing is read from the frame.
  */
-void plane_put(const struct plane *plane, const struct VCFrame *frame, ULONG bytes, ULONG left, ULONG top, BOOL whole)
+void plane_put(const struct plane *plane, const struct VCFrame *frame, enum pixel_kind kind, ULONG left, ULONG top, BOOL whole)
 {
+	ULONG bytes = pixel_bytes(kind);
 	if (left + plane->width > frame->Width || top + plane->height > frame->Height)
 		return;
 	for (ULONG row = 0; row < plane->height; row++)
 	{
 		UBYTE *to = (UBYTE *)frame->Data + frame->Offset[0] + (top + row) * frame->Pitch[0] + left * bytes;
-		row_put(to, plane->bytes + row * plane->width, plane->width, bytes, whole);
+		row_put(to, plane->bytes + row * plane->width, plane->width, kind, whole);
 	}
 }

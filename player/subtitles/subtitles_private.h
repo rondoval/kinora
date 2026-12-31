@@ -69,6 +69,20 @@ struct plane
 	ULONG height; /* rows */
 };
 
+/* How a grey becomes a pixel of a frame */
+enum pixel_kind
+{
+	PIXEL_NONE,    /* a format nothing is drawn into */
+	PIXEL_RGB16,   /* R5G6B5, the low byte first */
+	PIXEL_RGB24,   /* a byte a channel */
+	PIXEL_RGB32,   /* a byte a channel, and a fourth that says nothing */
+	PIXEL_LAYER32, /* the same in a frame that lies over the picture: the fourth byte says how much of the pixel hides
+	                  the picture.  A grey of 0 becomes a pixel that hides nothing, any other one that hides it all */
+	PIXEL_PANEL32, /* the statistics panel in such a frame: the box behind the text lets some of the picture through */
+};
+
+#define PANEL_BOX_GREY 28 /* the box behind the statistics' text; not 0, which would leave the picture */
+
 #define PANEL_FIRST ' '  /* the first character a panel can show */
 #define PANEL_LAST '~'   /* and the last */
 #define PANEL_GLYPHS (PANEL_LAST - PANEL_FIRST + 1)
@@ -136,12 +150,28 @@ struct written
 	BOOL beside;        /* all of it lies beside the picture and is still there */
 };
 
-/* One of the decoder's frames, and what the stacks left in it */
+/* One of the frames drawn into, and what the stacks left in it */
 struct canvas
 {
 	APTR data;                     /* the frame's buffer */
 	struct written written[EDGES]; /* each edge's */
+	struct written panel;          /* a layer's frame: what the statistics' panel left in it, its version the text's */
+	BOOL panel_damaged;            /* a stack was written or taken away where the panel stands: the panel, which lies
+	                                  over the stacks, is written again */
 };
+
+/**
+ * rects_touch() - Whether two rectangles share a pixel.
+ * @first:  one
+ * @second: the other
+ *
+ * Return: TRUE when they do; never for one without rows.
+ */
+static inline BOOL rects_touch(const struct VCRect *first, const struct VCRect *second)
+{
+	return first->Height > 0 && second->Height > 0 && first->X < second->X + second->Width && second->X < first->X + first->Width &&
+	       first->Y < second->Y + second->Height && second->Y < first->Y + first->Height;
+}
 
 /* The subtitles of one film */
 struct subtitles
@@ -158,6 +188,8 @@ struct subtitles
 	ULONG last_version;           /* the number the last drawing of a stack got */
 	struct canvas canvases[CANVASES]; /* the frames written into since the decoder's frames were made */
 	ULONG canvas_count;           /* how many */
+	BOOL layer;                   /* the frames lie over the pictures (subtitles_frames_new()): they keep what is
+	                                 written, and what is taken away is made to hide nothing */
 	struct glyph glyphs[GLYPHS_MOST]; /* the characters of the stack being drawn */
 	struct panel panel;           /* the statistics' panel */
 };
@@ -182,7 +214,11 @@ ULONG cues_at(const struct subtitles *subtitles, VCTime time, const struct cue *
 /* subtitles_plane.c */
 void plane_blend(struct plane *plane, LONG left, LONG top, const UBYTE *from, ULONG width, ULONG rows, LONG pitch);
 void mask_make(const struct plane *text_plane, struct plane *outline_plane);
-void plane_put(const struct plane *plane, const struct VCFrame *frame, ULONG bytes, ULONG left, ULONG top, BOOL whole);
+void plane_put(const struct plane *plane, const struct VCFrame *frame, enum pixel_kind kind, ULONG left, ULONG top, BOOL whole);
+
+/* subtitles_write.c */
+enum pixel_kind pixel_kind_of(const struct subtitles *subtitles, const struct VCFrame *frame);
+struct canvas *canvas_of(struct subtitles *subtitles, const struct VCFrame *frame);
 
 /* subtitles_layout.c */
 ULONG layout_make(struct layout *layout, struct font *font, const char *text, ULONG most, struct glyph *glyphs, ULONG room);

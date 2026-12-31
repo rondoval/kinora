@@ -108,11 +108,16 @@ LONG video_open(struct engine *engine)
 
 	BOOL has_rate = stream->FrameRate.Num > 0 && stream->FrameRate.Den > 0;
 	BOOL has_extradata = stream->ExtradataSize != 0;
+	BOOL overlay = engine->overlay || display_on_plane(engine->display);
 	struct TagItem tags[] = {
 	    {VCA_Codec, stream->Codec},
 	    {VCA_Kind, VCK_Decoder},
 	    {VCA_CodecTag, stream->Tag},
 	    {VCA_OutputFormat, format},
+	    /* the overlay shows the decoder's own frames: it keeps some for that, and gives them from the start
+	       when that is where the film opens */
+	    {tag_if(overlay, VCA_UnconvertedCount), DISPLAY_OVERLAY_FRAMES},
+	    {VCA_Unconverted, (ULONG)display_on_plane(engine->display)},
 	    {VCA_SigTask, (ULONG)FindTask(NULL)},
 	    {VCA_SigMask, 1UL << engine->video_signal},
 	    {VCA_Framed, TRUE},
@@ -163,11 +168,13 @@ void video_close(struct engine *engine)
  * @engine: the engine, the stream's shape known
  *
  * The pictures waiting are released first: the decoder gets new frames,
- * and what the subtitles wrote into the old ones is forgotten.  Without a
+ * and what the subtitles wrote into the old ones is forgotten; on the
+ * overlay they write into the layer over the pictures from here on.  Without a
  * display the decoder goes on at the stream's own size and its pictures are
- * passed over.  A screen the decoder does not take is the front's to leave
- * (engine->screen_refusal); its pictures are passed over meanwhile, and they
- * come again in the window.  A window it does not take stops the video.
+ * passed over.  A full screen or an overlay the decoder does not take is the
+ * front's to leave (engine->place_refusal); its pictures are passed over
+ * meanwhile, and they come again in the place the front names next.  A
+ * window's box it cannot write into stops the video.
  */
 void video_attach(struct engine *engine)
 {
@@ -175,14 +182,34 @@ void video_attach(struct engine *engine)
 		return;
 	pictures_release(engine);
 	engine->decoder_sized = display_attach(engine->display, engine->video_decoder, engine->video_stream.Codec,
-	                                       &engine->video_shape, &engine->aspect, &engine->screen_refusal);
-	subtitles_frames_new(engine->subtitles);
-	if (!engine->decoder_sized && engine->screen_refusal.reason == REFUSAL_NONE)
+	                                       &engine->video_shape, &engine->aspect, &engine->place_refusal);
+	subtitles_frames_new(engine->subtitles, display_on_plane(engine->display));
+	if (!engine->decoder_sized && engine->place_refusal.reason == REFUSAL_NONE)
 		video_fail(engine, 0);
 }
 
 /**
- * video_place() - Show the pictures in another place.
+ * video_move() - Put the pictures at another place the display reaches without the decoder being told.
+ * @engine: the engine
+ * @place:  the place, NULL for nowhere
+ *
+ * That is an overlay whose rows the front takes for its controls or gives
+ * back, or whose window moved: the display puts its planes there, and the
+ * picture on them stays (display_move()).  Why the place before was
+ * refused is forgotten then.
+ *
+ * Return: TRUE when the pictures are there; FALSE for any other place, which is video_place()'s.
+ */
+BOOL video_move(struct engine *engine, const struct display_place *place)
+{
+	if (!display_move(engine->display, place))
+		return FALSE;
+	engine->place_refusal = (struct display_refusal){.reason = REFUSAL_NONE};
+	return TRUE;
+}
+
+/**
+ * video_place() - Show the pictures in another place: the display there is opened, and the decoder attached to it.
  * @engine: the engine
  * @place:  the place, NULL for nowhere
  *
@@ -190,12 +217,12 @@ void video_attach(struct engine *engine)
  */
 void video_place(struct engine *engine, const struct display_place *place)
 {
-	engine->screen_refusal = (struct display_refusal){.reason = REFUSAL_NONE};
+	engine->place_refusal = (struct display_refusal){.reason = REFUSAL_NONE};
 	if (engine->video_decoder != NULL)
 		pictures_release(engine);
 	display_detach(engine->display);
 	display_close(engine->display);
-	engine->display = display_open(place, FindTask(NULL), 1UL << engine->video_signal, &engine->screen_refusal);
+	engine->display = display_open(place, FindTask(NULL), 1UL << engine->video_signal, &engine->place_refusal);
 	engine->decoder_sized = FALSE;
 	video_calm(engine);
 	if (engine->video_decoder != NULL && engine->video_shape.Crop.Width != 0)
@@ -459,6 +486,23 @@ static void skip_follow(struct engine *engine)
 }
 
 /**
+ * place_refusal_follow() - Take up the reason an overlay stopped taking pictures, and tell the front at once.
+ * @engine: the engine
+ *
+ * An overlay can refuse after it was attached: the first picture's frame
+ * says whether the display can read it, and a window's box can be covered
+ * at any time.  The front then names another place, and the pictures wait
+ * for it.
+ */
+static void place_refusal_follow(struct engine *engine)
+{
+	BOOL accepted = engine->place_refusal.reason == REFUSAL_NONE;
+	display_refusal_copy(engine->display, &engine->place_refusal);
+	if (accepted && engine->place_refusal.reason != REFUSAL_NONE)
+		Signal(engine->setup.listener, engine->setup.signal);
+}
+
+/**
  * video_pump() - One pass of the video decoder: take what it hands out, feed it, show what is due.
  * @engine: the engine
  */
@@ -479,6 +523,7 @@ void video_pump(struct engine *engine)
 	pictures_show(engine);
 	skip_follow(engine);
 	VCTime again = display_poll(engine->display);
+	place_refusal_follow(engine);
 	if (again > 0)
 		engine_wake_in(engine, again);
 }

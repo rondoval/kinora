@@ -42,6 +42,7 @@ struct settings
 	ULONG subtitle_size;                /* the subtitles' size in percent of the normal one, SUBTITLE_SIZE_LEAST to _MOST */
 	ULONG subtitle_distance;            /* their gap from the frame's edge in percent of its rows, up to SUBTITLE_DISTANCE_MOST */
 	ULONG screen_mode;                  /* the full screen's display ID; SETTINGS_WORKBENCH_MODE for the Workbench's */
+	BOOL overlay;                       /* the picture goes onto the display's overlay where it can: the full screen, and the window's box while nothing covers it */
 	struct settings_recent recent[SETTINGS_RECENT]; /* the films that last started playing, newest first */
 	struct IBox playlist_box;           /* where the playlist window last stood and its size; Width 0 for never opened */
 	ULONG read_ahead;                   /* seconds a film by URL is read ahead of what plays */

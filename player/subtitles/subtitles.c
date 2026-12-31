@@ -81,14 +81,18 @@ void subtitles_set_look(struct subtitles *subtitles, ULONG size, ULONG distance)
 }
 
 /**
- * subtitles_frames_new() - Forget what was written into the decoder's frames: it has new ones.
+ * subtitles_frames_new() - Forget what was written into the frames: the decoder has new ones.
  * @subtitles: the subtitles; NULL does nothing
+ * @layer:     the frames written from now on lie over the pictures (display_draw_frame()); else they are the
+ *             pictures' own
  *
- * The display makes each new frame's bars black when it first comes, so
- * nothing a stack wrote there before is left.
+ * The display makes each new frame's bars black when it first comes, and
+ * wipes a layer's, so nothing a stack wrote there before is left.
  */
-void subtitles_frames_new(struct subtitles *subtitles)
+void subtitles_frames_new(struct subtitles *subtitles, BOOL layer)
 {
-	if (subtitles != NULL)
-		subtitles->canvas_count = 0;
+	if (subtitles == NULL)
+		return;
+	subtitles->canvas_count = 0;
+	subtitles->layer = layer;
 }

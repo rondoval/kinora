@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * display_refusal.h - why a full screen cannot take the film's pictures, and the sentence that says so.
+ * display_refusal.h - why a full screen or an overlay cannot take the film's pictures, and the sentence that says so.
  *
  * Three refuse one: the front, when Picasso96 opens no screen of the mode (gui_screen.c); the display, when the
  * screen's bitmap is one the decoder cannot write or its flipper does not start (display_screen.c); and the decoder,
@@ -36,6 +36,12 @@ enum display_refusal_reason
 	REFUSAL_FRAMES,         /* the decoder did not take the screen's parts as the frames it writes */
 	REFUSAL_DECODER_MEMORY, /* the VideoCore's own memory had no room for the decoder's pictures */
 	REFUSAL_DECODER_ERROR,  /* the decoder failed otherwise when told of the screen */
+	REFUSAL_OVERLAY,        /* the overlay, of a screen or of a window's box: the display's plane does not show this
+	                           decoder's frames.  The front then names a place the decoder writes into (gui_place.c,
+	                           gui_screen.c), and says nothing */
+	REFUSAL_COVERED,        /* a window's box on the overlay: something covers a part of the box, or its screen's layers
+	                           are locked (a menu is open, a window is dragged).  The front has the picture copied
+	                           into the window meanwhile, and says nothing */
 	REFUSAL_REASONS,        /* how many reasons there are; not one itself */
 };
 
@@ -44,7 +50,7 @@ struct display_refusal
 {
 	enum display_refusal_reason reason; /* why */
 	long detail;                        /* REFUSAL_ROWS: a row's pixels; REFUSAL_ADDRESS: the bitmap's address;
-	                                       REFUSAL_DECODER_ERROR: the decoder's error, a VCERR_*; else 0 */
+	                                       REFUSAL_DECODER_ERROR, REFUSAL_OVERLAY: the error, a VCERR_*; else 0 */
 };
 
 /* The screen the front asked for, as the sentence names it */

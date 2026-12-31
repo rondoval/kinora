@@ -6,7 +6,8 @@
  * The text changes often, so its characters are rendered once for a size
  * and kept; a new text is put together from those.  The panel is a mask as
  * the subtitles' is, with every pixel of the box in it, and is written into
- * each picture whole.
+ * each picture whole.  A layer over the pictures keeps it: there it is
+ * written when the text changes, and taken away when the panel goes.
  */
 #include <string.h>
 #include <exec/memory.h>
@@ -18,7 +19,6 @@
 #define SIZE_ROWS_PART 45u /* the font's size: the picture's rows divided by this */
 #define SIZE_SMALLEST 10u
 #define SIZE_LARGEST 28u
-#define BOX_GREY 28        /* the box behind the text; not 0, which would leave the picture */
 #define BOX_PART 2u        /* the gap around the text and from the picture's edge: the font's size divided by this */
 
 /**
@@ -165,25 +165,74 @@ static void panel_make(struct subtitles *subtitles, const char *text, const stru
 	mask.bytes = AllocVec(mask.width * mask.height, MEMF_ANY);
 	if (mask.bytes == NULL)
 		return;
-	memset(mask.bytes, BOX_GREY, mask.width * mask.height);
+	memset(mask.bytes, PANEL_BOX_GREY, mask.width * mask.height);
 	panel_draw_text(panel, &mask, text, gap);
 	panel->mask = mask;
 }
 
 /**
- * subtitles_draw_panel() - Write lines of text into a picture's top left corner, in a dark box.
- * @subtitles: the subtitles, whose font draws it; NULL does nothing
- * @text:      the lines, separated by newlines: the characters from space to tilde show
- * @version:   a number that changes when the text does
- * @frame:     the picture, about to be shown
- * @format:    VCF_* of its pixels
+ * panel_take_away() - Take the panel out of a layer's frame, if it holds one.
+ * @canvas: the frame's record
+ * @frame:  the frame
+ *
+ * A stack the panel stood over lost its pixels there with it, and is
+ * written again with the next picture; the other stacks stay as they are.
+ *
+ * Return: TRUE when the frame was written.
  */
-void subtitles_draw_panel(struct subtitles *subtitles, const char *text, ULONG version, const struct VCFrame *frame, ULONG format)
+static BOOL panel_take_away(struct canvas *canvas, const struct VCFrame *frame)
 {
-	ULONG bytes = display_format_bytes(format);
-	if (subtitles == NULL || subtitles->font == NULL || bytes == 0)
-		return;
+	const struct VCRect gone = canvas->panel.rect;
+	if (gone.Height == 0)
+		return FALSE;
+	display_rect_black(frame, &gone); /* all zeros: the pixels hide nothing */
+	canvas->panel = (struct written){0};
+	canvas->panel_damaged = FALSE;
+	for (enum edge edge = EDGE_BOTTOM; edge < EDGES; edge++)
+		if (rects_touch(&canvas->written[edge].rect, &gone))
+			canvas->written[edge].version = 0;
+	return TRUE;
+}
 
+/**
+ * panel_keep() - Write the panel into a layer's frame, unless the frame holds this text there already.
+ * @subtitles: the subtitles, the panel's mask made
+ * @version:   the text's version
+ * @frame:     the frame
+ * @place:     where the panel goes
+ *
+ * The panel lies over the stacks: it writes every pixel of its place, so
+ * one in the same place is written over the old one, and over what a stack
+ * wrote there since (canvas->panel_damaged).  Only a panel in another place
+ * has the old one taken away first.
+ *
+ * Return: TRUE when the frame was written.
+ */
+static BOOL panel_keep(struct subtitles *subtitles, ULONG version, const struct VCFrame *frame, const struct VCRect *place)
+{
+	struct canvas *canvas = canvas_of(subtitles, frame);
+	BOOL in_place = memcmp(&canvas->panel.rect, place, sizeof(*place)) == 0;
+	if (in_place && canvas->panel.version == version && !canvas->panel_damaged)
+		return FALSE;
+	if (!in_place)
+		panel_take_away(canvas, frame);
+	canvas->panel = (struct written){.version = version, .rect = *place};
+	canvas->panel_damaged = FALSE;
+	plane_put(&subtitles->panel.mask, frame, PIXEL_PANEL32, (ULONG)place->X, (ULONG)place->Y, TRUE);
+	return TRUE;
+}
+
+/**
+ * panel_current() - Have the panel's mask show a text at a picture's size, made anew if it shows another.
+ * @subtitles: the subtitles, with a font
+ * @text:      the text
+ * @version:   its version
+ * @frame:     the picture
+ *
+ * Return: TRUE with the mask made; FALSE when there is none (panel_make()).
+ */
+static BOOL panel_current(struct subtitles *subtitles, const char *text, ULONG version, const struct VCFrame *frame)
+{
 	struct panel *panel = &subtitles->panel;
 	if (panel->mask.bytes == NULL || panel->text_version != version || panel->frame_rows != (ULONG)frame->Crop.Height)
 	{
@@ -191,8 +240,35 @@ void subtitles_draw_panel(struct subtitles *subtitles, const char *text, ULONG v
 		panel->text_version = version;
 		panel->frame_rows = (ULONG)frame->Crop.Height;
 	}
-	if (panel->mask.bytes == NULL)
-		return;
+	return panel->mask.bytes != NULL;
+}
+
+/**
+ * subtitles_draw_panel() - Write lines of text into a picture's top left corner, in a dark box.
+ * @subtitles: the subtitles, whose font draws it; NULL does nothing
+ * @text:      the lines, separated by newlines: the characters from space to tilde show; NULL for no panel, which
+ *             takes one out of a layer's frame
+ * @version:   a number that changes when the text does
+ * @frame:     the picture, about to be shown, or the layer's frame over it
+ *
+ * Return: TRUE when the frame was written: a layer's then differs from what it held.
+ */
+BOOL subtitles_draw_panel(struct subtitles *subtitles, const char *text, ULONG version, const struct VCFrame *frame)
+{
+	enum pixel_kind kind = subtitles != NULL && subtitles->font != NULL ? pixel_kind_of(subtitles, frame) : PIXEL_NONE;
+	if (kind == PIXEL_NONE)
+		return FALSE;
+	if (text == NULL)
+		return subtitles->layer && panel_take_away(canvas_of(subtitles, frame), frame);
+
+	struct panel *panel = &subtitles->panel;
+	if (!panel_current(subtitles, text, version, frame))
+		return FALSE;
 	ULONG gap = panel_gap(panel);
-	plane_put(&panel->mask, frame, bytes, (ULONG)frame->Crop.X + gap, (ULONG)frame->Crop.Y + gap, TRUE);
+	struct VCRect place = {.X = frame->Crop.X + (LONG)gap, .Y = frame->Crop.Y + (LONG)gap,
+	                       .Width = (LONG)panel->mask.width, .Height = (LONG)panel->mask.height};
+	if (subtitles->layer)
+		return panel_keep(subtitles, version, frame, &place);
+	plane_put(&panel->mask, frame, kind, (ULONG)place.X, (ULONG)place.Y, TRUE);
+	return TRUE;
 }

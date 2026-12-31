@@ -26,6 +26,7 @@ parts later; until then films do not open.
     videocore.codec             LIBS:videocodec/ (Pi 3, Pi 4, CM4: H.264)
     rpivid.codec                LIBS:videocodec/ (Pi 4, CM4, Pi 5: H.265)
     pisp.codec                  LIBS:videocodec/ (Pi 5: shows H.265)
+    hvs.codec                   LIBS:videocodec/ (the display's overlay, experimental)
     ffmpegvideo.codec           LIBS:videocodec/ (the codecs the 68k decodes)
     VCInfo                      C:
   vcjpeg.datatype (if wanted)   SYS:Classes/DataTypes/, SYS:Storage/DataTypes/
@@ -305,6 +306,10 @@ VOLUME, ASPECT, DELAY, CHAPTERS, QUIT, and:
       the subtitles' size and distance from the edge, set with a number
   SCREENMODE [WORKBENCH|id]
       the full screen's mode: the setting and the mode it opens in
+  OVERLAY [ON|OFF]
+      experimental, needs a special VideoCore.card:
+      whether the picture is shown on the display's overlay:
+      the setting, whether this machine has one, whether it is used now
   SETTINGS [SAVE|CANCEL]
       opens the settings window; with a word, does what its button does
 
@@ -341,7 +346,7 @@ FreeType Project (www.freetype.org). All rights reserved.
 
 The font DejaVu Sans comes with its own licence (Licenses/DejaVuSans).
 
-videocodec.library, videocore.codec, pisp.codec, vcjpeg.datatype, VCInfo and
+videocodec.library, videocore.codec, pisp.codec, hvs.codec, vcjpeg.datatype, VCInfo and
 VCGrab are under the BSD 3-Clause License (Licenses/videocodec-library). They
 hold code from Broadcom's userland and libvpx, under the same licence, and
 from Raspberry Pi's libpisp, under the BSD 2-Clause License
