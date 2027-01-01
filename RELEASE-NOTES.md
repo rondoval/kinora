@@ -1,28 +1,20 @@
 # Release notes - Kinora 0.4
 
-- **Films show their picture on a Raspberry Pi 5.** H.265 plays up to 4K on the Pi's hardware.
-  H.264 plays up to 720×576, decoded by the 68k, as the Pi 5 has no decoder for it; larger
-  H.264 films do not open. The older codecs play as on the other Pis.
-- **What a Pi 5 needs:** an Emu68 newer than 26.0 (README, "What it needs"), and a mode of 24 or
-  32 bits for full screen. It needs no `vchiq.device`, and the Installer now says so.
-  `vcjpeg.datatype` and `VCGrab` do nothing there.
-- **10-bit H.265 films larger than 1080p play on a Pi 4 or CM4,** up to 4096×2304. A 10-bit 4K
-  film may not reach its full rate.
-- **Experimental: the picture on the display's overlay,** in the window and on the full screen.
-  The Pi's display then scales the picture and converts its colours, and a 10-bit 4K film plays
-  at its full rate on a Pi 4 or CM4. It needs a special `VideoCore.card`, which is not part of
-  Emu68 and may never be; without it the setting is greyed out and everything works as before.
-- **Films in BT.2020 colours** (most 4K and HDR films) are converted with the right matrix.
-  They still look pale, as their wide colours and HDR curve are not converted.
-- **An Emu68 that is too old no longer crashes the Amiga** when a film opens: Kinora says that
-  the film does not play. Emu68 1.1.0-beta.1 is one of those.
-- **An H.265 film no longer risks a frozen Amiga** when the Pi's firmware does not answer: it
-  fails to open.
-- **Kinora takes the Raspberry Pi's addresses from the device tree,** so it goes on working with
-  an Emu68 that lays the machine out in another way.
-- **The README and the ReadMe** say what plays on which Pi and what each one needs.
-- The video libraries are `videocodec-library` 0.9 and `rpivid-codec` 0.8. Programs of your own
-  that use them: see their release notes.
+- **Films play on a Raspberry Pi 5,** with Emu68 26.0 or newer. H.265 plays up to 4K on the Pi's
+  hardware. H.264 plays up to 720x576 on the 68k, because the Pi 5 has no decoder for it. Full
+  screen needs a mode of 24 or 32 bits.
+- **Known fault on a Pi 5:** the Amiga can freeze while an H.265 film plays with sound through a
+  Zorro II sound card. The fault is in Emu68. Until it is fixed, choose another AHI unit, such as
+  Paula or USB sound.
+- **10-bit H.265 films larger than 1080p play on a Pi 4 or CM4,** up to 4096x2304. A 10-bit 4K film
+  may not reach its full rate.
+- **Films in BT.2020 colours** (most 4K and HDR films) have better colours. They still look pale.
+- **Experimental: the display itself can scale the picture,** which makes 10-bit 4K films smooth on
+  a Pi 4 or CM4. This needs a special `VideoCore.card` that is not part of Emu68. Without it the
+  setting is greyed out.
+- **An Emu68 that is too old no longer crashes the Amiga** when a film opens. Kinora says that the
+  film does not play.
+- **The Amiga no longer freezes when the Pi's firmware does not answer.** The film fails to open.
 
 
 # Release notes - Kinora 0.3

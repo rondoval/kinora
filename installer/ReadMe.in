@@ -59,9 +59,7 @@ On a Pi 4 or CM4 (a Pi 3 needs the same, and is untested):
 
 On a Pi 5:
 
-  * An Emu68 newer than 26.0, with mailbox.resource 1.3 and the guest-ranges
-    property in its device tree. vchiq.device and the line above are not
-    needed.
+  * Emu68 26.0 or newer. vchiq.device and the line above are not needed.
 
 On every Pi:
 
@@ -118,6 +116,10 @@ What depends on the Pi:
 
 10-bit films are shown at 8 bits, and HDR ones look pale. On a Pi 4 or CM4 a
 10-bit 4K film may not reach its full rate.
+
+On a Pi 5 the Amiga can freeze while an H.265 film plays with sound through a
+Zorro II sound card. The fault is in Emu68, not in Kinora. Until it is fixed,
+choose another AHI unit there, such as Paula or USB sound.
 
 Not played: other video codecs (VP8, VP9, AV1, VC-1), 10-bit H.264, H.264
 above the sizes in the table, picture subtitles (Blu-ray PGS, DVD VobSub,

@@ -37,7 +37,7 @@ one. To remove Kinora, delete its drawer, the files above and the `AddDataTypes`
 
 | | Pi 4, CM4 | Pi 5 |
 |---|---|---|
-| **Emu68** | 26.0 or newer | newer than 26.0, with `mailbox.resource` 1.3 and the `guest-ranges` property in its device tree |
+| **Emu68** | 26.0 or newer | 26.0 or newer |
 | **`vchiq.device`** | needed | not needed |
 | **`dtoverlay=cma`** in `config.txt` | needed | not needed |
 | **`dtoverlay=videocore,mem=32`** in `config.txt` | for full screen | for full screen |
@@ -95,6 +95,10 @@ plays; pick another in the playlist window. The playlist holds 256 films.
 HLS streams (an `.m3u8` address: broadcasters, IPTV, cameras) play too, recorded or live. Of
 the picture sizes a stream offers, Kinora plays the best one your machine decodes that is no
 larger than the full screen's mode; View > Statistics says which.
+
+On a Pi 5 the Amiga can freeze while an H.265 film plays with sound through a Zorro II sound
+card. The fault is in Emu68, not in Kinora. Until it is fixed, choose another AHI unit there,
+such as Paula or USB sound.
 
 Not played:
 
