@@ -54,8 +54,9 @@ def test_kinora_opens_a_playlist_file(player, device, material, netserver):
     device.upload_bytes(f"{device.ram}/list.pls", f"[playlist]\nNumberOfEntries=1\nFile1={url}\nTitle1=A\n".encode())
     player.start()
     player.open(f"{device.ram}/list.m3u")
-    assert player.rexx("PLAYLIST").splitlines() == [f"* {short}\tShort", f"- {clip}"]
     assert player.playing_at(1000).error == 0
+    player.rexx("PAUSE")                            # or the short film may end, and the next one play, before the answers
+    assert player.rexx("PLAYLIST").splitlines() == [f"* {short}\tShort", f"- {clip}"]
     player.rexx(f"ADD {device.ram}/list.pls")
     assert player.rexx("PLAYLIST").splitlines() == [f"* {short}\tShort", f"- {clip}", f"- {url}\tA"]
 
@@ -101,7 +102,8 @@ def test_recent_films_are_kept_newest_first_and_opened(player, device, material)
     """Each film that starts playing goes first among the five recent ones, and one played again moves up; RECENT n
     plays one in place of the playlist, as the Open recent menu does; the list is in the settings after the run."""
     short, film = material.ram(films.SHORT), material.ram(films.FILM)
-    player.start(short)
+    player.start()
+    player.open(short)
     player.playing_at(500)
     player.open(film)
     player.wait_for(lambda s: s.duration_ms > 30000 and s.state == "PLAYING", 10, "the second film playing")
@@ -196,7 +198,7 @@ def test_a_film_goes_on_where_it_was_left(player, device, material):
     player.rexx("SEEK 30000")
     player.playing_at(30500)
     player.open(film)                               # OPEN, a script's, never asks
-    assert player.playing_at(500).position_ms < 5000
+    assert began_at(player.playing_at(500)) < BEGAN_SLACK_MS, "it started from its start"
     player.rexx("SEEK 15000")
     player.playing_at(15500)
     player.quit()

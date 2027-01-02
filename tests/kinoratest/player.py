@@ -22,6 +22,33 @@ STATES = ("EMPTY", "PAUSED", "PLAYING", "ENDED", "OPENING")
 # ENGINE_ERR_* of player/engine/engine.h, as the port answers them: "0" for a command that went well
 ERR_FILE, ERR_VIDEO, ERR_SEEK, ERR_FORMAT, ERR_NETWORK, ERR_ENDED = "-2", "-4", "-5", "-6", "-7", "-8"
 
+# An ARexx program that waits on the Amiga for the film to be somewhere and then sends a command, between the wait and the
+# command no answer that could come late.  It returns "late" when the film is not there in time, or else the STATUS that
+# ended the wait.  %(first)s is a command before the wait, %(then)s the one after it, either may be empty.
+ON_THE_AMIGA = """options results
+if ~show('P', 'KINORA') then return 'no port'
+if ~show('L', 'rexxsupport.library') then call addlib('rexxsupport.library', 0, -30, 0)
+address KINORA
+%(first)s
+call time('R')
+do forever
+  'STATUS'
+  found = result
+  parse var found state position .
+  if %(there)s then leave
+  if time('E') > %(timeout)d then return 'late' found
+  call delay(%(ticks)d)
+end
+%(then)s
+return found
+"""
+POLL_TICKS = 5              # between two looks at the film in it: a tenth of a second
+
+
+def quoted(command: str) -> str:
+    """@command as a string of an ARexx program."""
+    return "'" + command.replace("'", "''") + "'"
+
 
 def settings_to_test_with(kept: bytes) -> bytes:
     """The machine's settings as the tests need them: the lines of CHOICES left out, which gives Kinora's own values, and
@@ -107,8 +134,8 @@ class Player:
     def rexx(self, command: str) -> str:
         """One command to the port; its RESULT. Fails when the port refuses it, or is not there: asked first, for a
         command to a missing port has ARexx print its error in a window of its own, left open on the screen."""
-        source = ("options results\nif ~show('P', 'KINORA') then return 'no port | '\naddress KINORA\n'%s'\n"
-                  "return rc '|' result\n" % command.replace("'", "''"))
+        source = ("options results\nif ~show('P', 'KINORA') then return 'no port | '\naddress KINORA\n%s\n"
+                  "return rc '|' result\n" % quoted(command))
         _, answer = self.device.retry(lambda: self.device.ami.arexx(source))
         code, _, result = answer.partition(" | ")
         assert code.strip() == "0", f"{command}: the port answered {answer!r}"
@@ -125,10 +152,30 @@ class Player:
 
     def status(self) -> Status:
         """STATUS, read."""
-        words = self.rexx("STATUS").split()
+        return self.read_status(self.rexx("STATUS"))
+
+    @staticmethod
+    def read_status(answer: str) -> Status:
+        """A STATUS line, read."""
+        words = answer.split()
         assert len(words) == 10 and words[0] in STATES, f"STATUS answered {words}"
         numbers = [int(word) for word in words[1:]]
         return Status(words[0], *numbers[:7], bool(numbers[7]), bool(numbers[8]))
+
+    def on_the_amiga(self, there: str, timeout: float, first: str = "", then: str = "") -> Status:
+        """Send the command @first, wait until the film is @there, an ARexx condition on state and position (ms), and
+        send the command @then at once: one program on the Amiga, which a late answer cannot come between.  The status
+        that ended the wait.  For what has to happen at a time of the film, and for films so short that they end while
+        an answer is late."""
+        source = ON_THE_AMIGA % {"first": quoted(first) if first else "", "then": quoted(then) if then else "",
+                                 "there": there, "timeout": timeout, "ticks": POLL_TICKS}
+        _, answer = self.device.retry(lambda: self.device.ami.arexx(source))
+        assert answer.split(" ", 1)[0] in STATES, f"{first or 'the film'}, waiting for {there}: {answer!r}"
+        return self.read_status(answer)
+
+    def open_and_send(self, film: str, position_ms: int, command: str, timeout: float = 20) -> Status:
+        """OPEN @film and send @command as soon as it plays at or past @position_ms; the status before the command."""
+        return self.on_the_amiga(f"state = 'PLAYING' & position >= {position_ms}", timeout, f"OPEN {film}", command)
 
     def tracks(self) -> list[Track]:
         """TRACKS, read."""

@@ -14,8 +14,7 @@ CONTROLS = (0.88, 0.11)      # the part of the window where the row of controls 
 STILL_CHANGES = (("UNIT {unit} SHARED", True), ("UNIT {unit}", True), ("SUBTITLESIZE 150", True),
                  ("SUBTITLEDISTANCE 20", True), ("SETTINGS", False), ("SUBTITLESIZE 120", True),
                  ("SETTINGS CANCEL", True))
-PAUSED_AT_MS = 1200          # where a film is paused for them: between two of every test film's key frames, and the agent may
-                             # answer seconds late before e.vob, four seconds long, ends
+PAUSED_AT_MS = 1200          # where a film is paused for them: between two of every test film's key frames
 
 
 def test_settings_are_kept(player, device, material):
@@ -70,9 +69,8 @@ def test_settings_leave_a_film_standing_still_where_it_stands(player, device, ma
     went back to the one before.  A transport stream and an indexed film are checked beside it."""
     kept = dict(line.split("=", 1) for line in device.download_text(PREFS_KEPT).splitlines() if "=" in line)
     unit = kept.get("unit", "0")
-    player.start(material.ram(name))
-    player.playing_at(1500 if how == "STOP" else PAUSED_AT_MS)
-    player.rexx(how)
+    player.start()
+    player.open_and_send(material.ram(name), 1500 if how == "STOP" else PAUSED_AT_MS, how)
     player.wait_for(lambda s: s.state == "PAUSED", 5, how)
     time.sleep(2)                                   # the first picture shown says where a stopped film stands
     stopped = player.status()

@@ -167,8 +167,7 @@ def test_kinora_plays_and_moves_in_a_film_by_url(player, netserver):
     player.start()
     player.open(f"{netserver.http}/f/{films.FILM}")
     assert player.playing_at(2000).error == 0
-    player.rexx("SEEK 20000")
-    status = player.playing_at(20000)
+    status = player.on_the_amiga("state = 'PLAYING' & position >= 20000", 15, "SEEK 20000")
     assert status.error == 0 and status.position_ms < 20000 + films.GOP_MS
 
 

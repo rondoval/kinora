@@ -154,9 +154,7 @@ def test_another_font_is_taken_and_kept(player, device, material):
 
 def styled_cue(player, device, at_ms: int, part: tuple[float, float] = ONE_LINE) -> np.ndarray:
     """The shape of the cue of styles.srt shown at @at_ms, in a part of the window; the film plays on."""
-    player.rexx(f"SEEK {at_ms}")
-    player.wait_for(lambda s: at_ms + 600 <= s.position_ms < at_ms + 5000, 10, "inside the cue")
-    player.rexx("PAUSE")
+    player.on_the_amiga(f"position >= {at_ms + 600} & position < {at_ms + 5000}", 10, f"SEEK {at_ms}", "PAUSE")
     time.sleep(1)
     shape = drawn_text(player, device, part)
     player.rexx("SUBTITLE FILE")
