@@ -12,8 +12,6 @@
 - **Experimental: the display itself can scale the picture,** which makes 10-bit 4K films smooth on
   a Pi 4 or CM4. This needs a special `VideoCore.card` that is not part of Emu68. Without it the
   setting is greyed out.
-- **An Emu68 that is too old no longer crashes the Amiga** when a film opens. Kinora says that the
-  film does not play.
 - **The Amiga no longer freezes when the Pi's firmware does not answer.** The film fails to open.
 
 
